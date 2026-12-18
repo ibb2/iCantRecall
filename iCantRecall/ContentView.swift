@@ -13,7 +13,7 @@ public import Combine
 
 struct ContentView: View {
     @State private var screenshot: CGImage? = nil
-    
+    @Binding var pause: Bool
     let timer = Timer.publish(every: 5, on: .main, in: .common).autoconnect()
     
     var body: some View {
@@ -23,11 +23,18 @@ struct ContentView: View {
                    await snap()
                 }
             }
-//            .onReceive(timer) { input in
-//                Task {
-//                    await snap()
-//                }
-//            }
+            Button("Paused: \(pause)"){
+                pause = !pause
+            }
+            .onReceive(timer) { input in
+                if (!pause) {
+                    Task {
+                        if (!pause) {
+                            await snap()
+                        }
+                    }
+                }
+            }
         }
         .padding()
     }
@@ -49,7 +56,6 @@ struct ContentView: View {
             
             let filter = SCContentFilter(display: display, including: availableContent.applications.filter({$0.bundleIdentifier != Bundle.main.bundleIdentifier }), exceptingWindows: [])
 
-            
             let screenshotManager = try await SCScreenshotManager.captureScreenshot(contentFilter: filter, configuration: configuration)
             screenshot = screenshotManager.sdrImage
             print("Screenshot destination: \(iCantRecallDir.path())")
@@ -61,5 +67,6 @@ struct ContentView: View {
 
 #Preview {
     
-    ContentView()
+    @Previewable @State var pause = false
+    ContentView(pause: $pause)
 }

@@ -9,12 +9,15 @@ import SwiftUI
 
 @main
 struct iCantRecallApp: App {
+    
+    @State private var pause = false
+    
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            ContentView(pause: $pause)
         }
         MenuBarExtra("", systemImage: "eye") {
-            ContentView()
+            ContentView(pause: $pause)
         }
     }
 }
