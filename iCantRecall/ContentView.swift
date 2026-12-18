@@ -9,9 +9,12 @@ import SwiftUI
 import AppKit
 import ScreenCaptureKit
 import UniformTypeIdentifiers
+public import Combine
 
 struct ContentView: View {
     @State private var screenshot: CGImage? = nil
+    
+    let timer = Timer.publish(every: 5, on: .main, in: .common).autoconnect()
     
     var body: some View {
         VStack {
@@ -20,7 +23,11 @@ struct ContentView: View {
                    await snap()
                 }
             }
-        
+//            .onReceive(timer) { input in
+//                Task {
+//                    await snap()
+//                }
+//            }
         }
         .padding()
     }
