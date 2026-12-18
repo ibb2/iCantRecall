@@ -34,7 +34,16 @@ struct ContentView: View {
             configuration.fileURL = iCantRecallDir
             configuration.contentType = UTType.png as UTTypeReference
             
-            let screenshotManager = try await SCScreenshotManager.captureScreenshot(rect: .init(x: 0, y: 0, width:fullScreenSize!.width, height: fullScreenSize!.height), configuration: configuration)
+            let availableContent = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            guard let display = availableContent.displays.first else {
+                print("no display available")
+                return
+            }
+            
+            let filter = SCContentFilter(display: display, including: availableContent.applications.filter({$0.bundleIdentifier != Bundle.main.bundleIdentifier }), exceptingWindows: [])
+
+            
+            let screenshotManager = try await SCScreenshotManager.captureScreenshot(contentFilter: filter, configuration: configuration)
             screenshot = screenshotManager.sdrImage
             print("Screenshot destination: \(iCantRecallDir.path())")
         } catch {
