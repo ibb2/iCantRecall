@@ -13,5 +13,8 @@ struct iCantRecallApp: App {
         WindowGroup {
             ContentView()
         }
+        MenuBarExtra("", systemImage: "eye") {
+            ContentView()
+        }
     }
 }
