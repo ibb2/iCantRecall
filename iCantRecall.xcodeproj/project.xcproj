@@ -10,6 +10,15 @@
       "Base",
     ],
   },
+  "packages": [
+    {
+      "kind": "remote",
+      "repository": "https://github.com/groue/GRDB.swift.git",
+      "version": {
+        "up-to-next-major-version": "7.0.0",
+      },
+    },
+  ],
   "files": [
     { "kind": "folder", "path": "iCantRecall", "target-membership": [ "iCantRecall" ] },
     {
@@ -30,6 +39,13 @@
         "compile-sources",
         "frameworks",
         "resources",
+      ],
+      "package-product-members": [
+        {
+          "package": "GRDB.swift",
+          "product-name": "GRDB",
+          "build-phase": { "build-phase": "frameworks" },
+        },
       ],
       "build-settings": {
         "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon",
