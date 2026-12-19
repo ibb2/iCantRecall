@@ -98,7 +98,7 @@ struct ContentView: View {
 
         let hDistance = calcHammingDistance(dHash1: firstImageDHash, dHash2: secondImageDHash)
         
-        if hDistance <= 10 {
+        if hDistance <= 2 {
             print("Screenshots are too similar")
             return true
         } else {
