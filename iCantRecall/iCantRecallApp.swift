@@ -9,15 +9,14 @@ import SwiftUI
 
 @main
 struct iCantRecallApp: App {
-    
-    @State private var pause = false
-    
+    @State private var capture = ScreenCapture()
+
     var body: some Scene {
         WindowGroup {
-            ContentView(pause: $pause)
+            ContentView(capture: capture)
         }
         MenuBarExtra("", systemImage: "eye") {
-            ContentView(pause: $pause)
+            ContentView(capture: capture)
         }
     }
 }

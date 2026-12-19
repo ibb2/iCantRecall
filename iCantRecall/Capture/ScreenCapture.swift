@@ -6,58 +6,86 @@
 //
 
 import Foundation
-import SwiftUI
+import Observation
 import AppKit
 import ImageIO
 import ScreenCaptureKit
 
-func snap() async {
-    do {
-        let configuration = SCScreenshotConfiguration()
-        let iCantRecallDir = URL.applicationSupportDirectory.appending(path: "iCantRecall/Screenshots", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: iCantRecallDir, withIntermediateDirectories: true)
-        let currentURL = iCantRecallDir.appending(path: "\(UUID().uuidString).png")
-        // ScreenCaptureKit appends its own filename when given an output directory.
-        configuration.fileURL = nil
-        
-        let availableContent = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        guard let display = availableContent.displays.first else {
-            print("no display available")
-            return
-        }
-        
-        let filter = SCContentFilter(display: display, including: availableContent.applications.filter({$0.bundleIdentifier != Bundle.main.bundleIdentifier }), exceptingWindows: [])
+@MainActor
+@Observable
+final class ScreenCapture {
+    var isPaused = false
+    @ObservationIgnored private var timer: Task<Void, Never>?
 
-        let screenshotManager = try await SCScreenshotManager.captureScreenshot(contentFilter: filter, configuration: configuration)
-        if let screenshot = screenshotManager.sdrImage {
-            let files = try FileManager.default.contentsOfDirectory(
-                at: iCantRecallDir, includingPropertiesForKeys: [.creationDateKey]
-            )
-            let previousURL = files
-                .filter { $0.pathExtension.lowercased() == "png" }
-                .max {
-                    let first = try? $0.resourceValues(forKeys: [.creationDateKey]).creationDate
-                    let second = try? $1.resourceValues(forKeys: [.creationDateKey]).creationDate
-                    return (first ?? .distantPast) < (second ?? .distantPast)
+    init(automaticallyCapture: Bool = true) {
+        guard automaticallyCapture else { return }
+        timer = Task { [weak self] in
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: .seconds(5))
+                } catch {
+                    return
+                }
+                guard let self else { return }
+                if !self.isPaused {
+                    await self.snap()
+                }
+            }
+        }
+    }
+
+    deinit {
+        timer?.cancel()
+    }
+
+    func snap() async {
+        do {
+            let configuration = SCScreenshotConfiguration()
+            let iCantRecallDir = URL.applicationSupportDirectory.appending(path: "iCantRecall/Screenshots", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: iCantRecallDir, withIntermediateDirectories: true)
+            let currentURL = iCantRecallDir.appending(path: "\(UUID().uuidString).png")
+            // ScreenCaptureKit appends its own filename when given an output directory.
+            configuration.fileURL = nil
+
+            let availableContent = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            guard let display = availableContent.displays.first else {
+                print("no display available")
+                return
+            }
+
+            let filter = SCContentFilter(display: display, including: availableContent.applications.filter({$0.bundleIdentifier != Bundle.main.bundleIdentifier }), exceptingWindows: [])
+
+            let screenshotManager = try await SCScreenshotManager.captureScreenshot(contentFilter: filter, configuration: configuration)
+            if let screenshot = screenshotManager.sdrImage {
+                let files = try FileManager.default.contentsOfDirectory(
+                    at: iCantRecallDir, includingPropertiesForKeys: [.creationDateKey]
+                )
+                let previousURL = files
+                    .filter { $0.pathExtension.lowercased() == "png" }
+                    .max {
+                        let first = try? $0.resourceValues(forKeys: [.creationDateKey]).creationDate
+                        let second = try? $1.resourceValues(forKeys: [.creationDateKey]).creationDate
+                        return (first ?? .distantPast) < (second ?? .distantPast)
+                    }
+
+                if let previousURL, let previousImage = loadCGImage(from: previousURL),
+                   await isDuplicate(firstImage: screenshot, secondImage: previousImage) {
+                    print("Skipped duplicate screenshot")
+                    return
                 }
 
-            if let previousURL, let previousImage = loadCGImage(from: previousURL),
-               await isDuplicate(firstImage: screenshot, secondImage: previousImage) {
-                print("Skipped duplicate screenshot")
-                return
+                guard let png = NSBitmapImageRep(cgImage: screenshot).representation(using: .png, properties: [:]) else {
+                    print("Screenshot failed to encode as PNG")
+                    return
+                }
+                try png.write(to: currentURL, options: .atomic)
+                print("Screenshot saved to \(currentURL.path(percentEncoded: false))")
+            } else {
+                print("Capture returned no SDR image")
             }
-
-            guard let png = NSBitmapImageRep(cgImage: screenshot).representation(using: .png, properties: [:]) else {
-                print("Screenshot failed to encode as PNG")
-                return
-            }
-            try png.write(to: currentURL, options: .atomic)
-            print("Screenshot saved to \(currentURL.path(percentEncoded: false))")
-        } else {
-            print("Capture returned no SDR image")
+        } catch {
+            print("Screenshot failed: \(error)")
         }
-    } catch {
-        print("Screenshot failed: \(error)")
     }
 }
 
