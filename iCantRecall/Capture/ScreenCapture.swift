@@ -16,6 +16,7 @@ import ScreenCaptureKit
 final class ScreenCapture {
     var isPaused = false
     @ObservationIgnored private var timer: Task<Void, Never>?
+    var timeStamp: [TimeInterval] = []
 
     init(automaticallyCapture: Bool = true) {
         guard automaticallyCapture else { return }
@@ -79,6 +80,7 @@ final class ScreenCapture {
                     return
                 }
                 try png.write(to: currentURL, options: .atomic)
+                timeStamp.append(Date.now.timeIntervalSince1970)
                 print("Screenshot saved to \(currentURL.path(percentEncoded: false))")
             } else {
                 print("Capture returned no SDR image")

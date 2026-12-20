@@ -15,7 +15,7 @@ struct iCantRecallApp: App {
         WindowGroup {
             ContentView(capture: capture)
         }
-        MenuBarExtra("", systemImage: "eye") {
+        MenuBarExtra("", systemImage: !capture.isPaused ? "eyes" : "eyebrow") {
             ContentView(capture: capture)
         }
     }
