@@ -27,7 +27,7 @@ struct TimeRuler: View {
             .mask(LinearGradient(colors: [.clear, .black, .black, .black, .black, .black, .black, .black, .clear],
                                  startPoint: .leading, endPoint: .trailing))
             .overlay {
-                ScrubSurface(stride: stride, selection: selection) { index in
+                ScrubSurface(scale: .horizontal(stride), selection: selection) { index in
                     select(min(max(index, 0), history.count - 1))
                 }
             }
@@ -83,8 +83,13 @@ struct TimeRuler: View {
 }
 
 // AppKit supplies precise two-axis trackpad deltas and momentum events.
-private struct ScrubSurface: NSViewRepresentable {
-    let stride: CGFloat
+struct ScrubSurface: NSViewRepresentable {
+    enum Scale {
+        case horizontal(CGFloat)
+        case vertical(lastIndex: Int)
+    }
+
+    let scale: Scale
     let selection: Int
     let select: (Int) -> Void
 
@@ -107,8 +112,15 @@ private struct ScrubSurface: NSViewRepresentable {
 
         override func mouseDragged(with event: NSEvent) {
             guard let ruler else { return }
-            let x = convert(event.locationInWindow, from: nil).x - bounds.midX
-            ruler.select(dragOrigin - Int((x / ruler.stride).rounded()))
+            let point = convert(event.locationInWindow, from: nil)
+            switch ruler.scale {
+            case .horizontal(let stride):
+                ruler.select(dragOrigin - Int(((point.x - bounds.midX) / stride).rounded()))
+            case .vertical(let lastIndex):
+                // AppKit measures y from the bottom, where the newest capture sits.
+                let fraction = min(1, max(0, point.y / max(1, bounds.height)))
+                ruler.select(Int(((1 - fraction) * CGFloat(lastIndex)).rounded()))
+            }
         }
 
         override func scrollWheel(with event: NSEvent) {
@@ -121,7 +133,10 @@ private struct ScrubSurface: NSViewRepresentable {
             let steps = Int(remainder)
             if steps != 0 {
                 remainder -= CGFloat(steps)
-                ruler.select(ruler.selection + steps)
+                switch ruler.scale {
+                case .horizontal: ruler.select(ruler.selection + steps)
+                case .vertical: ruler.select(ruler.selection - steps)
+                }
             }
         }
     }

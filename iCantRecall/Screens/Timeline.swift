@@ -5,6 +5,12 @@ typealias Capture = AppDatabase.Screenshot
 struct Timeline: View {
     let capture: ScreenCapture
 
+    private enum Layout: String {
+        case combined, horizontal, vertical
+    }
+
+    @AppStorage("timelineLayout") private var layout: Layout = .combined
+
     // Keep indices stable when new captures arrive. The ruler displays newest first.
     @State private var history: [Capture] = []
     @State private var selection = 0
@@ -48,7 +54,15 @@ struct Timeline: View {
                     Spacer()
                 } else {
                     stack
-                    controls
+                        .padding(.horizontal, layout == .horizontal ? 0 : 65)
+                        .overlay(alignment: .trailing) {
+                            if layout != .horizontal {
+                                HistoryRuler(history: history, selection: selection, select: select)
+                                    .padding(.vertical, 22)
+                                    .padding(.trailing, -20)
+                            }
+                        }
+                    if layout != .vertical { controls }
                 }
             }
             .padding(.horizontal, 20)
@@ -89,6 +103,20 @@ struct Timeline: View {
                 }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.glass)
+                Menu {
+                    Picker("Timeline", selection: $layout) {
+                        Text("Both timelines").tag(Layout.combined)
+                        Text("Thumbnails only").tag(Layout.horizontal)
+                        Text("Vertical only").tag(Layout.vertical)
+                    }
+                    .pickerStyle(.inline)
+                } label: {
+                    Label("Timeline layout", systemImage: "rectangle.bottomthird.inset.filled")
+                }
+                .menuIndicator(.hidden)
+                .labelStyle(.iconOnly)
+                .fixedSize()
+                .help("Timeline layout")
                 Spacer()
                 Button("Jump to Latest", systemImage: "backward.end.fill") {
                     select(history.count - 1)
