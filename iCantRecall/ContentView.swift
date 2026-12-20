@@ -1,34 +1,32 @@
-//
-//  ContentView.swift
-//  iCantRecall
-//
-//  Created by Ibrahim Ibrahim on 18/12/2026.
-//
-
 import SwiftUI
 
 struct ContentView: View {
     let capture: ScreenCapture
 
     var body: some View {
-        VStack {
-            Timeline(captureCount: capture.timeStamp.count)
-            Button("Take a screenshot") {
-                Task {
-                    await capture.snap(requestAccess: true)
-                }
-            }
-            Button {
-                capture.togglePause()
-            } label: {
-                if capture.isPaused {
-                    Text("Resume capture")
-                } else {
-                    Text("Pause capture")
-                }
-            }
+        Timeline(capture: capture)
+            .frame(minWidth: 680, minHeight: 520)
+    }
+}
+
+struct CaptureControls: View {
+    let capture: ScreenCapture
+
+    var body: some View {
+        Button {
+            Task { await capture.snap(requestAccess: true) }
+        } label: {
+            Label("Take a screenshot", systemImage: "camera")
         }
-        .padding()
+        .help("Take a screenshot")
+
+        Button {
+            capture.togglePause()
+        } label: {
+            Label(capture.isPaused ? "Resume capture" : "Pause capture",
+                  systemImage: capture.isPaused ? "play.fill" : "pause.fill")
+        }
+        .help(capture.isPaused ? "Resume capture" : "Pause capture")
     }
 }
 

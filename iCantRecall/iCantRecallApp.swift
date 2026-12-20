@@ -15,8 +15,11 @@ struct iCantRecallApp: App {
         WindowGroup {
             ContentView(capture: capture)
         }
+        .defaultSize(width: 1080, height: 760)
+        .windowStyle(.hiddenTitleBar)
+
         MenuBarExtra("", systemImage: !capture.isPaused ? "eyes" : "eyebrow") {
-            ContentView(capture: capture)
+            CaptureControls(capture: capture)
         }
     }
 }

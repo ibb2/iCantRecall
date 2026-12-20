@@ -16,7 +16,7 @@ import ScreenCaptureKit
 final class ScreenCapture {
     private(set) var isPaused = true
     @ObservationIgnored private var timer: Task<Void, Never>?
-    var timeStamp: [TimeInterval] = []
+    private(set) var lastCapture: Date?
 
 
     init(automaticallyCapture: Bool = true) {
@@ -78,6 +78,7 @@ final class ScreenCapture {
                 let capturedAt = Date.now
                 let hash = dHash(image: screenshot)
                 if let hash, try isDuplicate(hash: hash, in: database, capturedAt: capturedAt) {
+                    lastCapture = capturedAt
                     print("Skipped duplicate screenshot")
                     return
                 }
@@ -88,7 +89,7 @@ final class ScreenCapture {
                 }
 
                 try database.saveScreenshot(png: png, hash: hash, capturedAt: capturedAt)
-                timeStamp.append(capturedAt.timeIntervalSince1970)
+                lastCapture = capturedAt
             } else {
                 print("Capture returned no SDR image")
             }
