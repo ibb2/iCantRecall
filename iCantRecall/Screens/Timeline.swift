@@ -146,11 +146,16 @@ struct Timeline: View {
             Button("Newer", systemImage: "chevron.left") { select(selection + 1) }
                 .keyboardShortcut(.leftArrow, modifiers: [])
                 .disabled(selection == history.count - 1)
+            TimeRuler(history: history, selection: selection, select: select)
             Button("Older", systemImage: "chevron.right") { select(selection - 1) }
                 .keyboardShortcut(.rightArrow, modifiers: [])
                 .disabled(selection == 0)
         }
+        .labelStyle(.iconOnly)
         .buttonStyle(.glass)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .glassEffect(in: .rect(cornerRadius: 24))
     }
 
     private func select(_ index: Int) {
