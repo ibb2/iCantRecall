@@ -7,7 +7,7 @@
 
 import Foundation
 import Observation
-import AppKit
+import UniformTypeIdentifiers
 import ImageIO
 import ScreenCaptureKit
 
@@ -17,6 +17,8 @@ final class ScreenCapture {
     var isPaused = false
     @ObservationIgnored private var timer: Task<Void, Never>?
     var timeStamp: [TimeInterval] = []
+
+    @ObservationIgnored private var database: AppDatabase?
 
     init(automaticallyCapture: Bool = true) {
         guard automaticallyCapture else { return }
@@ -39,13 +41,17 @@ final class ScreenCapture {
         timer?.cancel()
     }
 
+    private func openDatabase() throws -> AppDatabase {
+        if let database { return database }
+        let database = try AppDatabase()
+        self.database = database
+        return database
+    }
+
     func snap() async {
         do {
+            let database = try openDatabase()
             let configuration = SCScreenshotConfiguration()
-            let iCantRecallDir = URL.applicationSupportDirectory.appending(path: "iCantRecall/Screenshots", directoryHint: .isDirectory)
-            try FileManager.default.createDirectory(at: iCantRecallDir, withIntermediateDirectories: true)
-            let currentURL = iCantRecallDir.appending(path: "\(UUID().uuidString).png")
-            // ScreenCaptureKit appends its own filename when given an output directory.
             configuration.fileURL = nil
 
             let availableContent = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -58,30 +64,7 @@ final class ScreenCapture {
 
             let screenshotManager = try await SCScreenshotManager.captureScreenshot(contentFilter: filter, configuration: configuration)
             if let screenshot = screenshotManager.sdrImage {
-                let files = try FileManager.default.contentsOfDirectory(
-                    at: iCantRecallDir, includingPropertiesForKeys: [.creationDateKey]
-                )
-                let previousURL = files
-                    .filter { $0.pathExtension.lowercased() == "png" }
-                    .max {
-                        let first = try? $0.resourceValues(forKeys: [.creationDateKey]).creationDate
-                        let second = try? $1.resourceValues(forKeys: [.creationDateKey]).creationDate
-                        return (first ?? .distantPast) < (second ?? .distantPast)
-                    }
-
-                if let previousURL, let previousImage = loadCGImage(from: previousURL),
-                   await isDuplicate(firstImage: screenshot, secondImage: previousImage) {
-                    print("Skipped duplicate screenshot")
-                    return
-                }
-
-                guard let png = NSBitmapImageRep(cgImage: screenshot).representation(using: .png, properties: [:]) else {
-                    print("Screenshot failed to encode as PNG")
-                    return
-                }
-                try png.write(to: currentURL, options: .atomic)
-                timeStamp.append(Date.now.timeIntervalSince1970)
-                print("Screenshot saved to \(currentURL.path(percentEncoded: false))")
+                try store(screenshot, in: database, capturedAt: .now)
             } else {
                 print("Capture returned no SDR image")
             }
@@ -89,24 +72,31 @@ final class ScreenCapture {
             print("Screenshot failed: \(error)")
         }
     }
-}
 
-private func isDuplicate(firstImage: CGImage, secondImage: CGImage) async -> Bool {
-    // Determines whether a screenshot is different enough from the last one to be worth saving.
-    
-    guard let firstImageDHash = dHash(image: firstImage),
-          let secondImageDHash = dHash(image: secondImage) else {
-        return false
-    }
+    func store(_ image: CGImage, in database: AppDatabase, capturedAt: Date) throws {
+        let hash = dHash(image: image)
+        if let hash, let previous = try database.latestScreenshot(),
+           FileManager.default.fileExists(atPath: previous.url.path(percentEncoded: false)),
+           let previousHash = previous.hash ?? loadCGImage(from: previous.url).flatMap(dHash) {
+            let duplicate = (hash ^ previousHash).nonzeroBitCount <= 2
+            if previous.hash == nil || duplicate {
+                try database.updateScreenshot(url: previous.url, hash: previousHash,
+                                              seenAt: duplicate ? capturedAt : nil)
+            }
+            if duplicate {
+                print("Skipped duplicate screenshot")
+                return
+            }
+        }
 
-    let hDistance = calcHammingDistance(dHash1: firstImageDHash, dHash2: secondImageDHash)
-    
-    if hDistance <= 2 {
-        print("Screenshots are too similar")
-        return true
-    } else {
-        print("Screenshots are very different")
-        return false
+        let png = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(
+            png, UTType.png.identifier as CFString, 1, nil
+        ) else { throw CocoaError(.fileWriteUnknown) }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
+        try database.saveScreenshot(png: png as Data, hash: hash, capturedAt: capturedAt)
+        timeStamp.append(capturedAt.timeIntervalSince1970)
     }
 }
 
@@ -147,20 +137,10 @@ private func dHash(image: CGImage) -> Int64? {
     return dHash
 }
 
-private func calcHammingDistance(dHash1: Int64,dHash2: Int64) -> Int {
-    // Function to calculate the hamming distance between 2 dHashes.
-    // This is amount of different values in both hashes
-            
-    return (dHash1 ^ dHash2).nonzeroBitCount
-}
-
-func loadCGImage(from url: URL) -> CGImage? {
+private func loadCGImage(from url: URL) -> CGImage? {
     guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
         return nil
     }
 
     return CGImageSourceCreateImageAtIndex(source, 0, nil)
 }
-
-
-

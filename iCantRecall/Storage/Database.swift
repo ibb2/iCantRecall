@@ -29,13 +29,27 @@ nonisolated struct AppDatabase {
                 table.autoIncrementedPrimaryKey("id")
                 table.column("filename", .text).notNull().unique()
                 table.column("capturedAt", .datetime).notNull().indexed()
+                table.column("lastSeenAt", .datetime).notNull()
                 table.column("dHash", .integer)
             }
+        }
+        migrator.registerMigration("v2_screenshotHistory") { db in
+            // Early v1 databases predate lastSeenAt.
+            if try !db.columns(in: "screenshots").contains(where: { $0.name == "lastSeenAt" }) {
+                try db.alter(table: "screenshots") { table in
+                    table.add(column: "lastSeenAt", .datetime)
+                }
+                try db.execute(sql: "UPDATE screenshots SET lastSeenAt = capturedAt")
+            }
+            // The original capture code used zero as a placeholder for the first image.
+            try db.execute(sql: """
+                UPDATE screenshots SET dHash = NULL
+                WHERE id = (SELECT MIN(id) FROM screenshots) AND dHash = 0
+                """)
         }
         return migrator
     }
 
-    // ScreenCapture also writes PNGs directly, including after the first migration.
     private func importMissingScreenshots() throws {
         let indexed = try queue.read { db in
             try String.fetchSet(db, sql: "SELECT filename FROM screenshots")
@@ -45,20 +59,20 @@ nonisolated struct AppDatabase {
             at: screenshots, includingPropertiesForKeys: Array(keys)
         )
         let missing = files.filter {
-            $0.pathExtension.lowercased() == "png" && !indexed.contains($0.lastPathComponent)
+            ["png", "heic"].contains($0.pathExtension.lowercased()) && !indexed.contains($0.lastPathComponent)
         }
         guard !missing.isEmpty else { return }
 
         try queue.write { db in
             let insert = try db.makeStatement(sql: """
-                INSERT INTO screenshots (filename, capturedAt) VALUES (?, ?)
+                INSERT INTO screenshots (filename, capturedAt, lastSeenAt) VALUES (?, ?, ?)
                 ON CONFLICT(filename) DO NOTHING
                 """)
             for file in missing {
                 let values = try file.resourceValues(forKeys: keys)
                 guard values.isRegularFile == true,
                       let date = values.creationDate ?? values.contentModificationDate else { continue }
-                try insert.execute(arguments: [file.lastPathComponent, date])
+                try insert.execute(arguments: [file.lastPathComponent, date, date])
             }
         }
     }
@@ -73,15 +87,49 @@ nonisolated struct AppDatabase {
         }
     }
 
+    func updateScreenshot(url: URL, hash: Int64, seenAt: Date?) throws {
+        try queue.write { db in
+            try db.execute(sql: """
+                UPDATE screenshots SET dHash = ?, lastSeenAt = COALESCE(?, lastSeenAt)
+                WHERE filename = ?
+                """, arguments: [hash, seenAt, url.lastPathComponent])
+        }
+    }
+
+    private static let timestamp: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .autoupdatingCurrent
+        formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss-SSS"
+        return formatter
+    }()
+
     func saveScreenshot(png: Data, hash: Int64?, capturedAt: Date) throws {
-        let filename = UUID().uuidString + ".png"
-        let url = screenshots.appending(path: filename)
-        try png.write(to: url, options: .atomic)
+        let stem = "screenshot-\(Self.timestamp.string(from: capturedAt))"
+        var url = screenshots.appending(path: "\(stem).png")
+        var suffix = 0
+        while true {
+            do {
+                try png.write(to: url, options: .withoutOverwriting)
+                break
+            } catch CocoaError.fileWriteFileExists {
+                suffix += 1
+                url = screenshots.appending(path: "\(stem)-\(suffix).png")
+            }
+        }
+        let filename = url.lastPathComponent
         do {
             try queue.write { db in
-                try db.execute(sql: "INSERT INTO screenshots (filename, capturedAt, dHash) VALUES (?, ?, ?)",
-                               arguments: [filename, capturedAt, hash])
+                try db.execute(
+                    sql: """
+                        INSERT INTO screenshots (filename, capturedAt, lastSeenAt, dHash)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                    arguments: [filename, capturedAt, capturedAt, hash]
+                )
             }
+            print("Screenshot saved to \(url.path(percentEncoded: false))")
+
         } catch {
             try? FileManager.default.removeItem(at: url)
             throw error
