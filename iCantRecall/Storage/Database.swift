@@ -89,12 +89,13 @@ nonisolated struct AppDatabase {
         let hash: Int64?
     }
 
-    func allScreenshots() throws -> [Screenshot] {
+    func allScreenshots(since date: Date? = nil) throws -> [Screenshot] {
         try queue.read { db in
-            try Row.fetchAll(db, sql: """
+            let filter = date == nil ? "" : "WHERE capturedAt >= ?"
+            return try Row.fetchAll(db, sql: """
                 SELECT id, filename, capturedAt, lastSeenAt, dHash
-                FROM screenshots ORDER BY capturedAt DESC, id DESC
-                """).map { row in
+                FROM screenshots \(filter) ORDER BY capturedAt DESC, id DESC
+                """, arguments: date.map { [$0] } ?? []).map { row in
                     let filename: String = row["filename"]
                     return Screenshot(
                         id: row["id"],

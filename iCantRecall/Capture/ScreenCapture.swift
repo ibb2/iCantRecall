@@ -113,6 +113,9 @@ private func isDuplicate(hash: Int64, in database: AppDatabase, capturedAt: Date
 
     let duplicate = (hash ^ previousHash).nonzeroBitCount <= 2
 
+    if duplicate || previous.hash == nil {
+        try database.updateScreenshot(url: previous.url, hash: previousHash, seenAt: duplicate ? capturedAt : nil)
+    }
     return duplicate
 }
 
