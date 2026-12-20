@@ -157,6 +157,7 @@ struct ScrubSurface: NSViewRepresentable {
             let steps = Int(remainder)
             if steps != 0 {
                 remainder -= CGFloat(steps)
+                ruler.hover?(nil)
                 ruler.select(ruler.selection + steps)
             }
         }

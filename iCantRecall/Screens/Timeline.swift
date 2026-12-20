@@ -14,6 +14,8 @@ struct Timeline: View {
     // Keep indices stable when new captures arrive. The ruler displays newest first.
     @State private var history: [Capture] = []
     @State private var selection = 0
+    @State private var scrubIndex: Int?
+    private var displayedIndex: Int { scrubIndex ?? selection }
     @State private var expanded = false
     @State private var zoomed = false
     @State private var loaded = false
@@ -25,7 +27,7 @@ struct Timeline: View {
             LinearGradient(colors: [Color(nsColor: .windowBackgroundColor), .indigo.opacity(0.13)],
                            startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea()
-            if let selected = history[safe: selection] {
+            if let selected = history[safe: displayedIndex] {
                 GeometryReader { proxy in
                     CaptureImage(url: selected.url, pixels: 100)
                         .scaledToFill()
@@ -115,7 +117,7 @@ struct Timeline: View {
                 .buttonStyle(.glass)
                 .disabled(selection >= history.count - 1)
             }
-            if let item = history[safe: selection] {
+            if let item = history[safe: displayedIndex] {
                 VStack(spacing: 3) {
                     Text(item.capturedAt, format: .dateTime.weekday(.wide).month(.wide).day().year())
                         .font(.headline)
@@ -140,12 +142,13 @@ struct Timeline: View {
     private var stack: some View {
         GeometryReader { geometry in
             let size = geometry.size
+            let current = displayedIndex
             let layers = layout == .thumbnails ? 2 : 5
             let lift = min(size.height * 0.16, layout == .thumbnails ? 36 : 84)
             ZStack {
-                ForEach(max(0, selection - layers)...selection, id: \.self) { index in
+                ForEach(max(0, current - layers)...current, id: \.self) { index in
                     let item = history[index]
-                    let depth = CGFloat(selection - index)
+                    let depth = CGFloat(current - index)
                     let distance = (1 - pow(0.8, depth)) / (1 - pow(0.8, CGFloat(layers)))
                     CaptureImage(url: item.url, pixels: depth > 2 ? 480 : 2048)
                         .scaledToFit()
@@ -176,7 +179,10 @@ struct Timeline: View {
                 .disabled(selection == history.count - 1)
             switch layout {
             case .ruler:
-                HistoryRuler(history: history, selection: selection, select: select)
+                HistoryRuler(history: history, selection: selection, scrubIndex: $scrubIndex) { index in
+                    guard history.indices.contains(index) else { return }
+                    selection = index
+                }
             case .thumbnails:
                 TimeRuler(history: history, selection: selection, select: select)
             }
@@ -196,6 +202,7 @@ struct Timeline: View {
     }
 
     private func select(_ index: Int) {
+        scrubIndex = nil
         guard history.indices.contains(index), index != selection else { return }
         withAnimation(reduceMotion ? nil : .smooth(duration: 0.32)) { selection = index }
     }

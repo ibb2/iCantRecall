@@ -4,6 +4,7 @@ import SwiftUI
 struct HistoryRuler: View {
     let history: [Capture]
     let selection: Int
+    @Binding var scrubIndex: Int?
     let select: (Int) -> Void
     @State private var hoverX: CGFloat?
 
@@ -12,8 +13,8 @@ struct HistoryRuler: View {
     var body: some View {
         GeometryReader { proxy in
             let width = proxy.size.width
-            let position = width * CGFloat(last - selection) / CGFloat(max(1, last))
-            let focus = hoverX ?? position
+            let position = width * CGFloat(last - (scrubIndex ?? selection)) / CGFloat(max(1, last))
+            let focus = scrubIndex == nil ? position : hoverX ?? position
 
             Canvas { context, size in
                 // Bound the number of marks by the available space.
@@ -34,24 +35,25 @@ struct HistoryRuler: View {
                     .offset(x: position - 2.5)
             }
             .overlay {
-                ScrubSurface(scale: .history(lastIndex: last), selection: selection, hover: { hoverX = $0 }) {
-                    select(min(last, max(0, $0)))
-                }
+                ScrubSurface(scale: .history(lastIndex: last), selection: selection, hover: { x in
+                    hoverX = x
+                    scrubIndex = x.map { ScrubSurface.Surface.index(at: $0, width: width, last: last) }
+                }, select: select)
             }
             .overlay(alignment: .topLeading) {
-                if let hoverX {
-                    let index = ScrubSurface.Surface.index(at: hoverX, width: width, last: last)
+                if let hoverX, let index = scrubIndex {
                     preview(history[index])
                         .offset(x: min(max(hoverX - 108, 0), width - 216), y: -166)
                         .allowsHitTesting(false)
                 }
             }
         }
+        .onDisappear { scrubIndex = nil }
         .frame(height: 36)
         .padding(.horizontal, 6)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Screenshot history")
-        .accessibilityValue(history[selection].capturedAt.formatted())
+        .accessibilityValue(history[scrubIndex ?? selection].capturedAt.formatted())
         .accessibilityAdjustableAction { direction in
             select(selection + (direction == .increment ? 1 : -1))
         }
