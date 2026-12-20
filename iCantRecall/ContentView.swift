@@ -12,6 +12,7 @@ struct ContentView: View {
 
     var body: some View {
         VStack {
+            Timeline()
             Button("Take a screenshot") {
                 Task {
                     await capture.snap()
