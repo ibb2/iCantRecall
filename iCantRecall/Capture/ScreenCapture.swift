@@ -7,7 +7,7 @@
 
 import Foundation
 import Observation
-import UniformTypeIdentifiers
+import AppKit
 import ImageIO
 import ScreenCaptureKit
 
@@ -64,7 +64,20 @@ final class ScreenCapture {
 
             let screenshotManager = try await SCScreenshotManager.captureScreenshot(contentFilter: filter, configuration: configuration)
             if let screenshot = screenshotManager.sdrImage {
-                try store(screenshot, in: database, capturedAt: .now)
+                let capturedAt = Date.now
+                let hash = dHash(image: screenshot)
+                if let hash, try isDuplicate(hash: hash, in: database, capturedAt: capturedAt) {
+                    print("Skipped duplicate screenshot")
+                    return
+                }
+
+                guard let png = NSBitmapImageRep(cgImage: screenshot).representation(using: .png, properties: [:]) else {
+                    print("Screenshot failed to encode as PNG")
+                    return
+                }
+
+                try database.saveScreenshot(png: png, hash: hash, capturedAt: capturedAt)
+                timeStamp.append(capturedAt.timeIntervalSince1970)
             } else {
                 print("Capture returned no SDR image")
             }
@@ -72,32 +85,22 @@ final class ScreenCapture {
             print("Screenshot failed: \(error)")
         }
     }
+}
 
-    func store(_ image: CGImage, in database: AppDatabase, capturedAt: Date) throws {
-        let hash = dHash(image: image)
-        if let hash, let previous = try database.latestScreenshot(),
-           FileManager.default.fileExists(atPath: previous.url.path(percentEncoded: false)),
-           let previousHash = previous.hash ?? loadCGImage(from: previous.url).flatMap(dHash) {
-            let duplicate = (hash ^ previousHash).nonzeroBitCount <= 2
-            if previous.hash == nil || duplicate {
-                try database.updateScreenshot(url: previous.url, hash: previousHash,
-                                              seenAt: duplicate ? capturedAt : nil)
-            }
-            if duplicate {
-                print("Skipped duplicate screenshot")
-                return
-            }
-        }
-
-        let png = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(
-            png, UTType.png.identifier as CFString, 1, nil
-        ) else { throw CocoaError(.fileWriteUnknown) }
-        CGImageDestinationAddImage(destination, image, nil)
-        guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
-        try database.saveScreenshot(png: png as Data, hash: hash, capturedAt: capturedAt)
-        timeStamp.append(capturedAt.timeIntervalSince1970)
+private func isDuplicate(hash: Int64, in database: AppDatabase, capturedAt: Date) throws -> Bool {
+    guard let previous = try database.latestScreenshot(),
+          FileManager.default.fileExists(atPath: previous.url.path(percentEncoded: false)) else {
+        return false
     }
+
+    // Imported screenshots may need their hash calculated once.
+    guard let previousHash = previous.hash ?? loadCGImage(from: previous.url).flatMap(dHash) else {
+        return false
+    }
+
+    let duplicate = (hash ^ previousHash).nonzeroBitCount <= 2
+
+    return duplicate
 }
 
 private func dHash(image: CGImage) -> Int64? {
