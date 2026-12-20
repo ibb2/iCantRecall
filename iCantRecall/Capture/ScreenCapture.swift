@@ -14,13 +14,14 @@ import ScreenCaptureKit
 @MainActor
 @Observable
 final class ScreenCapture {
-    var isPaused = false
+    private(set) var isPaused = true
     @ObservationIgnored private var timer: Task<Void, Never>?
     var timeStamp: [TimeInterval] = []
 
 
     init(automaticallyCapture: Bool = true) {
         guard automaticallyCapture else { return }
+        isPaused = !CGPreflightScreenCaptureAccess()
         timer = Task { [weak self] in
             while !Task.isCancelled {
                 do {
@@ -30,7 +31,7 @@ final class ScreenCapture {
                 }
                 guard let self else { return }
                 if !self.isPaused {
-                    await self.snap()
+                    await self.snap(requestAccess: false)
                 }
             }
         }
@@ -40,7 +41,25 @@ final class ScreenCapture {
         timer?.cancel()
     }
 
-    func snap() async {
+    func togglePause() {
+        if isPaused {
+            isPaused = !hasAccess(requestIfNeeded: true)
+        } else {
+            isPaused = true
+        }
+    }
+
+    private func hasAccess(requestIfNeeded: Bool) -> Bool {
+        CGPreflightScreenCaptureAccess() || (requestIfNeeded && CGRequestScreenCaptureAccess())
+    }
+
+    func snap(requestAccess: Bool) async {
+        guard hasAccess(requestIfNeeded: requestAccess) else {
+            isPaused = true
+            return
+        }
+
+
         do {
             let database = try AppDatabase.shared.get()
             let configuration = SCScreenshotConfiguration()
@@ -73,6 +92,8 @@ final class ScreenCapture {
             } else {
                 print("Capture returned no SDR image")
             }
+        } catch let error as SCStreamError where error.code == .userDeclined {
+            isPaused = true
         } catch {
             print("Screenshot failed: \(error)")
         }

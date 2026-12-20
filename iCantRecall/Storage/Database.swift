@@ -81,6 +81,32 @@ nonisolated struct AppDatabase {
         }
     }
 
+    struct Screenshot: Identifiable {
+        let id: Int64
+        let url: URL
+        let capturedAt: Date
+        let lastSeenAt: Date
+        let hash: Int64?
+    }
+
+    func allScreenshots() throws -> [Screenshot] {
+        try queue.read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT id, filename, capturedAt, lastSeenAt, dHash
+                FROM screenshots ORDER BY capturedAt DESC, id DESC
+                """).map { row in
+                    let filename: String = row["filename"]
+                    return Screenshot(
+                        id: row["id"],
+                        url: screenshots.appending(path: filename),
+                        capturedAt: row["capturedAt"],
+                        lastSeenAt: row["lastSeenAt"],
+                        hash: row["dHash"]
+                    )
+                }
+        }
+    }
+
     func latestScreenshot() throws -> (url: URL, hash: Int64?)? {
         try queue.read { db in
             guard let row = try Row.fetchOne(db, sql: """

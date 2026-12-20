@@ -12,14 +12,14 @@ struct ContentView: View {
 
     var body: some View {
         VStack {
-            Timeline()
+            Timeline(captureCount: capture.timeStamp.count)
             Button("Take a screenshot") {
                 Task {
-                    await capture.snap()
+                    await capture.snap(requestAccess: true)
                 }
             }
             Button {
-                capture.isPaused.toggle()
+                capture.togglePause()
             } label: {
                 if capture.isPaused {
                     Text("Resume capture")
