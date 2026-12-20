@@ -6,10 +6,10 @@ struct Timeline: View {
     let capture: ScreenCapture
 
     private enum Layout: String {
-        case combined, horizontal, vertical
+        case ruler, thumbnails
     }
 
-    @AppStorage("timelineLayout") private var layout: Layout = .combined
+    @AppStorage("timelineLayout") private var layout: Layout = .ruler
 
     // Keep indices stable when new captures arrive. The ruler displays newest first.
     @State private var history: [Capture] = []
@@ -54,19 +54,11 @@ struct Timeline: View {
                     Spacer()
                 } else {
                     stack
-                        .padding(.horizontal, layout == .horizontal ? 0 : 65)
-                        .overlay(alignment: .trailing) {
-                            if layout != .horizontal {
-                                HistoryRuler(history: history, selection: selection, select: select)
-                                    .padding(.vertical, 22)
-                                    .padding(.trailing, -20)
-                            }
-                        }
-                    if layout != .vertical { controls }
+                    controls
                 }
             }
             .padding(.horizontal, 20)
-            .padding(.bottom, 18)
+            .padding(.bottom, layout == .ruler && !history.isEmpty ? 0 : 18)
             if expanded {
                 preview
             }
@@ -105,9 +97,8 @@ struct Timeline: View {
                 .buttonStyle(.glass)
                 Menu {
                     Picker("Timeline", selection: $layout) {
-                        Text("Both timelines").tag(Layout.combined)
-                        Text("Thumbnails only").tag(Layout.horizontal)
-                        Text("Vertical only").tag(Layout.vertical)
+                        Text("Time ruler").tag(Layout.ruler)
+                        Text("Thumbnail strip").tag(Layout.thumbnails)
                     }
                     .pickerStyle(.inline)
                 } label: {
@@ -149,19 +140,22 @@ struct Timeline: View {
     private var stack: some View {
         GeometryReader { geometry in
             let size = geometry.size
+            let layers = layout == .thumbnails ? 2 : 5
+            let lift = min(size.height * 0.16, layout == .thumbnails ? 36 : 84)
             ZStack {
-                ForEach(max(0, selection - 2)...selection, id: \.self) { index in
+                ForEach(max(0, selection - layers)...selection, id: \.self) { index in
                     let item = history[index]
                     let depth = CGFloat(selection - index)
-                    CaptureImage(url: item.url, pixels: 2048)
+                    let distance = (1 - pow(0.8, depth)) / (1 - pow(0.8, CGFloat(layers)))
+                    CaptureImage(url: item.url, pixels: depth > 2 ? 480 : 2048)
                         .scaledToFit()
                         .clipShape(RoundedRectangle(cornerRadius: 14))
                         .overlay(RoundedRectangle(cornerRadius: 14).stroke(.white.opacity(0.25)))
                         .shadow(color: .black.opacity(0.18), radius: 14, y: 7)
-                        .frame(width: size.width * 0.93, height: size.height - 66)
-                        .scaleEffect(1 - depth * 0.07, anchor: .top)
-                        .offset(y: 18 - depth * 18)
-                        .opacity(1 - depth * 0.32)
+                        .frame(width: size.width * 0.93, height: max(1, size.height - lift - 30))
+                        .scaleEffect(pow(0.92, depth), anchor: .top)
+                        .offset(y: lift * (0.5 - distance))
+                        .opacity(pow(0.64, Double(depth)))
                         .transition(.scale(scale: 1.06).combined(with: .opacity))
                         .allowsHitTesting(depth == 0)
                         .onTapGesture { expanded = true }
@@ -180,16 +174,25 @@ struct Timeline: View {
             Button("Newer", systemImage: "chevron.left") { select(selection + 1) }
                 .keyboardShortcut(.leftArrow, modifiers: [])
                 .disabled(selection == history.count - 1)
-            TimeRuler(history: history, selection: selection, select: select)
+            switch layout {
+            case .ruler:
+                HistoryRuler(history: history, selection: selection, select: select)
+            case .thumbnails:
+                TimeRuler(history: history, selection: selection, select: select)
+            }
             Button("Older", systemImage: "chevron.right") { select(selection - 1) }
                 .keyboardShortcut(.rightArrow, modifiers: [])
                 .disabled(selection == 0)
         }
         .labelStyle(.iconOnly)
         .buttonStyle(.glass)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .glassEffect(in: .rect(cornerRadius: 24))
+        .padding(.horizontal, layout == .thumbnails ? 12 : 0)
+        .padding(.vertical, layout == .thumbnails ? 9 : 0)
+        .background {
+            if layout == .thumbnails {
+                Color.clear.glassEffect(in: .rect(cornerRadius: 24))
+            }
+        }
     }
 
     private func select(_ index: Int) {

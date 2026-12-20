@@ -9,6 +9,11 @@ struct CaptureImage: View {
     @State private var image: CGImage?
     @State private var unavailable = false
 
+    private struct Request: Equatable {
+        let url: URL
+        let pixels: Int?
+    }
+
     var body: some View {
         Group {
             if let image {
@@ -25,7 +30,7 @@ struct CaptureImage: View {
                     }
             }
         }
-        .task(id: url) {
+        .task(id: Request(url: url, pixels: pixels)) {
             let result = await Self.decode(url, pixels: pixels)
             guard !Task.isCancelled else { return }
             image = result

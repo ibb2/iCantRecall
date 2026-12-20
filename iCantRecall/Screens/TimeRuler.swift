@@ -27,7 +27,7 @@ struct TimeRuler: View {
             .mask(LinearGradient(colors: [.clear, .black, .black, .black, .black, .black, .black, .black, .clear],
                                  startPoint: .leading, endPoint: .trailing))
             .overlay {
-                ScrubSurface(scale: .horizontal(stride), selection: selection) { index in
+                ScrubSurface(scale: .thumbnails(stride), selection: selection) { index in
                     select(min(max(index, 0), history.count - 1))
                 }
             }
@@ -85,12 +85,13 @@ struct TimeRuler: View {
 // AppKit supplies precise two-axis trackpad deltas and momentum events.
 struct ScrubSurface: NSViewRepresentable {
     enum Scale {
-        case horizontal(CGFloat)
-        case vertical(lastIndex: Int)
+        case thumbnails(CGFloat)
+        case history(lastIndex: Int)
     }
 
     let scale: Scale
     let selection: Int
+    var hover: ((CGFloat?) -> Void)? = nil
     let select: (Int) -> Void
 
     func makeNSView(context: Context) -> Surface { Surface() }
@@ -104,6 +105,30 @@ struct ScrubSurface: NSViewRepresentable {
         private var dragOrigin = 0
         private var remainder: CGFloat = 0
 
+        private var tracking: NSTrackingArea?
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let tracking { removeTrackingArea(tracking) }
+            let area = NSTrackingArea(rect: .zero, options: [.inVisibleRect, .activeAlways,
+                                      .mouseEnteredAndExited, .mouseMoved, .enabledDuringMouseDrag],
+                                      owner: self, userInfo: nil)
+            addTrackingArea(area)
+            tracking = area
+        }
+
+        override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
+        override func mouseExited(with event: NSEvent) { ruler?.hover?(nil) }
+
+        override func mouseMoved(with event: NSEvent) {
+            ruler?.hover?(convert(event.locationInWindow, from: nil).x)
+        }
+
+        static func index(at x: CGFloat, width: CGFloat, last: Int) -> Int {
+            let fraction = min(1, max(0, x / max(1, width)))
+            return last - Int((fraction * CGFloat(last)).rounded())
+        }
+
         override func mouseDown(with event: NSEvent) {
             guard let ruler else { return }
             dragOrigin = ruler.selection
@@ -113,13 +138,12 @@ struct ScrubSurface: NSViewRepresentable {
         override func mouseDragged(with event: NSEvent) {
             guard let ruler else { return }
             let point = convert(event.locationInWindow, from: nil)
+            ruler.hover?(bounds.contains(point) ? point.x : nil)
             switch ruler.scale {
-            case .horizontal(let stride):
+            case .thumbnails(let stride):
                 ruler.select(dragOrigin - Int(((point.x - bounds.midX) / stride).rounded()))
-            case .vertical(let lastIndex):
-                // AppKit measures y from the bottom, where the newest capture sits.
-                let fraction = min(1, max(0, point.y / max(1, bounds.height)))
-                ruler.select(Int(((1 - fraction) * CGFloat(lastIndex)).rounded()))
+            case .history(let lastIndex):
+                ruler.select(Self.index(at: point.x, width: bounds.width, last: lastIndex))
             }
         }
 
@@ -133,10 +157,7 @@ struct ScrubSurface: NSViewRepresentable {
             let steps = Int(remainder)
             if steps != 0 {
                 remainder -= CGFloat(steps)
-                switch ruler.scale {
-                case .horizontal: ruler.select(ruler.selection + steps)
-                case .vertical: ruler.select(ruler.selection - steps)
-                }
+                ruler.select(ruler.selection + steps)
             }
         }
     }
