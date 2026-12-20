@@ -18,7 +18,6 @@ final class ScreenCapture {
     @ObservationIgnored private var timer: Task<Void, Never>?
     var timeStamp: [TimeInterval] = []
 
-    @ObservationIgnored private var database: AppDatabase?
 
     init(automaticallyCapture: Bool = true) {
         guard automaticallyCapture else { return }
@@ -41,16 +40,9 @@ final class ScreenCapture {
         timer?.cancel()
     }
 
-    private func openDatabase() throws -> AppDatabase {
-        if let database { return database }
-        let database = try AppDatabase()
-        self.database = database
-        return database
-    }
-
     func snap() async {
         do {
-            let database = try openDatabase()
+            let database = try AppDatabase.shared.get()
             let configuration = SCScreenshotConfiguration()
             configuration.fileURL = nil
 

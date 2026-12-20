@@ -9,6 +9,10 @@ import Foundation
 import GRDB
 
 nonisolated struct AppDatabase {
+    static let shared: Result<AppDatabase, Error> = Result {
+        try AppDatabase()
+    }
+
     private let queue: DatabaseQueue
     let screenshots: URL
 
