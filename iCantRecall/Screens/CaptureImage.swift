@@ -4,13 +4,20 @@ import SwiftUI
 struct CaptureImage: View {
     let url: URL
     let pixels: Int?
+    var actualSize = false
+    @Environment(\.displayScale) private var displayScale
     @State private var image: CGImage?
     @State private var unavailable = false
 
     var body: some View {
         Group {
             if let image {
-                Image(decorative: image, scale: 1).resizable()
+                let content = Image(decorative: image, scale: displayScale)
+                if actualSize {
+                    content
+                } else {
+                    content.resizable()
+                }
             } else {
                 Rectangle().fill(.quaternary).aspectRatio(1.6, contentMode: .fit)
                     .overlay {

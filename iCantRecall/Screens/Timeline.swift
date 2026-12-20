@@ -9,6 +9,7 @@ struct Timeline: View {
     @State private var history: [Capture] = []
     @State private var selection = 0
     @State private var expanded = false
+    @State private var zoomed = false
     @State private var loaded = false
     @State private var errorMessage: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -24,12 +25,12 @@ struct Timeline: View {
                         .scaledToFill()
                         .frame(width: proxy.size.width, height: proxy.size.height)
                 }
-                    .clipped()
-                    .blur(radius: 90)
-                    .opacity(0.24)
-                    .ignoresSafeArea()
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                .clipped()
+                .blur(radius: 90)
+                .opacity(0.24)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
             }
             VStack(spacing: 0) {
                 header
@@ -103,6 +104,9 @@ struct Timeline: View {
                         Text(item.capturedAt, format: .dateTime.hour().minute().second())
                         if item.lastSeenAt > item.capturedAt {
                             Text("–")
+                            if !Calendar.current.isDate(item.capturedAt, inSameDayAs: item.lastSeenAt) {
+                                Text(item.lastSeenAt, format: .dateTime.month().day())
+                            }
                             Text(item.lastSeenAt, format: .dateTime.hour().minute().second())
                         }
                     }
@@ -134,6 +138,8 @@ struct Timeline: View {
                         .allowsHitTesting(depth == 0)
                         .onTapGesture { expanded = true }
                         .accessibilityLabel("Enlarge screenshot")
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction { expanded = true }
                         .accessibilityHidden(depth != 0)
                 }
             }
@@ -166,17 +172,31 @@ struct Timeline: View {
     private var preview: some View {
         ZStack(alignment: .topTrailing) {
             Color.black.ignoresSafeArea()
-            CaptureImage(url: history[selection].url, pixels: nil)
-                .scaledToFit()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            Button("Close", systemImage: "xmark") { expanded = false }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.glass)
-                .keyboardShortcut(.cancelAction)
-                .padding()
+            let image = CaptureImage(url: history[selection].url, pixels: nil, actualSize: zoomed)
+            if zoomed {
+                ScrollView([.horizontal, .vertical]) {
+                    image.fixedSize()
+                }
+                .defaultScrollAnchor(.center)
+            } else {
+                image.scaledToFit()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .onTapGesture { expanded = false }
+            }
+            HStack {
+                Button(zoomed ? "Fit to window" : "Actual size",
+                       systemImage: zoomed ? "minus.magnifyingglass" : "plus.magnifyingglass") {
+                    zoomed.toggle()
+                }
+                Button("Close", systemImage: "xmark") { expanded = false }
+                    .keyboardShortcut(.cancelAction)
+            }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.glass)
+            .padding()
         }
-        .contentShape(Rectangle())
-        .onTapGesture { expanded = false }
+        .onDisappear { zoomed = false }
     }
 }
 
