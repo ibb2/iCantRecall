@@ -17,6 +17,7 @@ final class ScreenCapture {
     private(set) var isPaused = true
     @ObservationIgnored private var timer: Task<Void, Never>?
     private(set) var lastCapture: Date?
+    private let ocr = OCRService()
 
 
     init(automaticallyCapture: Bool = true) {
@@ -88,8 +89,14 @@ final class ScreenCapture {
                     return
                 }
 
-                try database.saveScreenshot(png: png, hash: hash, capturedAt: capturedAt)
+                let id = try database.saveScreenshot(png: png, hash: hash, capturedAt: capturedAt)
                 lastCapture = capturedAt
+                do {
+                    let text = try await ocr.extractText(screenshot: screenshot)
+                    try await database.saveTranscript(text, for: id)
+                } catch {
+                    print("Failed to transcribe screenshot \(id): \(error)")
+                }
             } else {
                 print("Capture returned no SDR image")
             }

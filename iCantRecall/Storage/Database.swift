@@ -51,6 +51,11 @@ nonisolated struct AppDatabase {
                 WHERE id = (SELECT MIN(id) FROM screenshots) AND dHash = 0
                 """)
         }
+        migrator.registerMigration("v3_screenshotTranscripts") { db in
+            try db.alter(table: "screenshots") { table in
+                table.add(column: "transcript", .text)
+            }
+        }
         return migrator
     }
 
@@ -127,6 +132,50 @@ nonisolated struct AppDatabase {
         }
     }
 
+    // nil means OCR is pending. An empty string means no text was found.
+    func transcript(for id: Int64) throws -> String? {
+        try queue.read { db in
+            try String.fetchOne(db, sql: "SELECT transcript FROM screenshots WHERE id = ?", arguments: [id])
+        }
+    }
+
+    func saveTranscript(_ text: String, for id: Int64) async throws {
+        try await queue.write { db in
+            try db.execute(sql: "UPDATE screenshots SET transcript = ? WHERE id = ?", arguments: [text, id])
+        }
+    }
+
+    func backfillTranscripts() async throws {
+        let ocr = OCRService()
+        var lastID: Int64 = 0
+        while true {
+            try Task.checkCancellation()
+            let batch = try await queue.read { [lastID] db in
+                try Row.fetchAll(db, sql: """
+                    SELECT id, filename FROM screenshots
+                    WHERE transcript IS NULL AND id > ? ORDER BY id LIMIT 100
+                    """, arguments: [lastID]).map { row -> (id: Int64, filename: String) in
+                        (row["id"], row["filename"])
+                    }
+            }
+            guard !batch.isEmpty else { return }
+
+            for item in batch {
+                try Task.checkCancellation()
+                lastID = item.id
+                let text: String
+                do {
+                    text = try await ocr.extractText(from: screenshots.appending(path: item.filename))
+                } catch {
+                    try Task.checkCancellation()
+                    print("OCR failed for \(item.filename): \(error)")
+                    continue
+                }
+                try await saveTranscript(text, for: item.id)
+            }
+        }
+    }
+
     private static let timestamp: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -135,7 +184,7 @@ nonisolated struct AppDatabase {
         return formatter
     }()
 
-    func saveScreenshot(png: Data, hash: Int64?, capturedAt: Date) throws {
+    func saveScreenshot(png: Data, hash: Int64?, capturedAt: Date) throws -> Int64 {
         let stem = "screenshot-\(Self.timestamp.string(from: capturedAt))"
         var url = screenshots.appending(path: "\(stem).png")
         var suffix = 0
@@ -150,7 +199,7 @@ nonisolated struct AppDatabase {
         }
         let filename = url.lastPathComponent
         do {
-            try queue.write { db in
+            let id = try queue.write { db in
                 try db.execute(
                     sql: """
                         INSERT INTO screenshots (filename, capturedAt, lastSeenAt, dHash)
@@ -158,9 +207,10 @@ nonisolated struct AppDatabase {
                         """,
                     arguments: [filename, capturedAt, capturedAt, hash]
                 )
+                return db.lastInsertedRowID
             }
             print("Screenshot saved to \(url.path(percentEncoded: false))")
-
+            return id
         } catch {
             try? FileManager.default.removeItem(at: url)
             throw error
