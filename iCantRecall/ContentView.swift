@@ -3,9 +3,35 @@ import SwiftUI
 struct ContentView: View {
     let capture: ScreenCapture
 
+    @State private var showingTimeline = false
+    @State private var search = HomeSearch()
+
     var body: some View {
-        Timeline(capture: capture)
-            .frame(minWidth: 680, minHeight: 520)
+        Group {
+            if showingTimeline {
+                Timeline(capture: capture) { showingTimeline = false }
+            } else {
+                SearchHome(search: $search)
+                    .toolbar {
+                        ToolbarSpacer(.flexible, placement: .primaryAction)
+                        ToolbarItem(placement: .primaryAction) {
+                            Button("Timeline", systemImage: "rectangle.stack") {
+                                showingTimeline = true
+                            }
+                            .help("Show timeline")
+                        }
+                    }
+            }
+        }
+        .frame(minWidth: 680, minHeight: 520)
+    }
+}
+
+struct WindowBackground: View {
+    var body: some View {
+        LinearGradient(colors: [Color(nsColor: .windowBackgroundColor), .indigo.opacity(0.13)],
+                       startPoint: .top, endPoint: .bottom)
+            .ignoresSafeArea()
     }
 }
 

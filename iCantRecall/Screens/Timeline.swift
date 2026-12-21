@@ -4,6 +4,7 @@ typealias Capture = AppDatabase.Screenshot
 
 struct Timeline: View {
     let capture: ScreenCapture
+    let showSearch: () -> Void
 
     private enum Layout: String {
         case ruler, thumbnails
@@ -24,9 +25,7 @@ struct Timeline: View {
 
     var body: some View {
         ZStack {
-            LinearGradient(colors: [Color(nsColor: .windowBackgroundColor), .indigo.opacity(0.13)],
-                           startPoint: .top, endPoint: .bottom)
-                .ignoresSafeArea()
+            WindowBackground()
             if let selected = history[safe: displayedIndex] {
                 GeometryReader { proxy in
                     CaptureImage(url: selected.url, pixels: 100)
@@ -41,7 +40,6 @@ struct Timeline: View {
                 .accessibilityHidden(true)
             }
             VStack(spacing: 0) {
-                header
                 if history.isEmpty {
                     Spacer()
                     if let errorMessage {
@@ -55,6 +53,7 @@ struct Timeline: View {
                     }
                     Spacer()
                 } else {
+                    timestamp
                     stack
                     controls
                 }
@@ -65,6 +64,7 @@ struct Timeline: View {
                 preview
             }
         }
+        .toolbar { timelineToolbar }
         .task(id: capture.lastCapture) {
             do {
                 let cutoff = history.last?.capturedAt
@@ -89,14 +89,44 @@ struct Timeline: View {
         try AppDatabase.shared.get().allScreenshots(since: date)
     }
 
-    private var header: some View {
-        ZStack {
-            HStack {
-                HStack(spacing: 4) {
-                    CaptureControls(capture: capture)
+    @ToolbarContentBuilder
+    private var timelineToolbar: some ToolbarContent {
+        ToolbarItem(placement: .navigation) {
+            Button("Back", systemImage: "chevron.backward", action: showSearch)
+                .keyboardShortcut("[")
+                .help("Back to search")
+        }
+        ToolbarItemGroup(placement: .primaryAction) {
+            CaptureControls(capture: capture)
+        }
+        ToolbarSpacer(.flexible, placement: .primaryAction)
+        ToolbarItemGroup(placement: .primaryAction) {
+            Button("Jump to Latest", systemImage: "backward.end.fill") {
+                select(history.count - 1)
+            }
+            .help("Jump to latest")
+            .disabled(selection >= history.count - 1)
+            Button("Newer", systemImage: "chevron.left") { select(selection + 1) }
+                .keyboardShortcut(.leftArrow, modifiers: [])
+                .help("Newer")
+                .disabled(selection >= history.count - 1)
+            Button("Older", systemImage: "chevron.right") { select(selection - 1) }
+                .keyboardShortcut(.rightArrow, modifiers: [])
+                .help("Older")
+                .disabled(selection == 0)
+        }
+        ToolbarSpacer(.fixed, placement: .primaryAction)
+        if expanded {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button(zoomed ? "Fit to window" : "Actual size",
+                       systemImage: zoomed ? "minus.magnifyingglass" : "plus.magnifyingglass") {
+                    zoomed.toggle()
                 }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.glass)
+                Button("Close", systemImage: "xmark") { expanded = false }
+                    .keyboardShortcut(.cancelAction)
+            }
+        } else {
+            ToolbarItem(placement: .primaryAction) {
                 Menu {
                     Picker("Timeline", selection: $layout) {
                         Text("Time ruler").tag(Layout.ruler)
@@ -110,33 +140,37 @@ struct Timeline: View {
                 .labelStyle(.iconOnly)
                 .fixedSize()
                 .help("Timeline layout")
-                Spacer()
-                Button("Jump to Latest", systemImage: "backward.end.fill") {
-                    select(history.count - 1)
-                }
-                .buttonStyle(.glass)
-                .disabled(selection >= history.count - 1)
-            }
-            if let item = history[safe: displayedIndex] {
-                VStack(spacing: 3) {
-                    Text(item.capturedAt, format: .dateTime.weekday(.wide).month(.wide).day().year())
-                        .font(.headline)
-                    HStack(spacing: 5) {
-                        Text(item.capturedAt, format: .dateTime.hour().minute().second())
-                        if item.lastSeenAt > item.capturedAt {
-                            Text("–")
-                            if !Calendar.current.isDate(item.capturedAt, inSameDayAs: item.lastSeenAt) {
-                                Text(item.lastSeenAt, format: .dateTime.month().day())
-                            }
-                            Text(item.lastSeenAt, format: .dateTime.hour().minute().second())
-                        }
-                    }
-                    .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                }
             }
         }
-        .frame(height: 58)
+        ToolbarSpacer(.fixed, placement: .primaryAction)
+        ToolbarItem(placement: .primaryAction) {
+            Button("Search", systemImage: "magnifyingglass", action: showSearch)
+                .keyboardShortcut("f")
+                .help("Show search")
+        }
+    }
+
+    @ViewBuilder
+    private var timestamp: some View {
+        if let item = history[safe: displayedIndex] {
+            VStack(spacing: 3) {
+                Text(item.capturedAt, format: .dateTime.weekday(.wide).month(.wide).day().year())
+                    .font(.headline)
+                HStack(spacing: 5) {
+                    Text(item.capturedAt, format: .dateTime.hour().minute().second())
+                    if item.lastSeenAt > item.capturedAt {
+                        Text("–")
+                        if !Calendar.current.isDate(item.capturedAt, inSameDayAs: item.lastSeenAt) {
+                            Text(item.lastSeenAt, format: .dateTime.month().day())
+                        }
+                        Text(item.lastSeenAt, format: .dateTime.hour().minute().second())
+                    }
+                }
+                .font(.subheadline.monospacedDigit())
+                .foregroundStyle(.secondary)
+            }
+            .frame(height: 58)
+        }
     }
 
     private var stack: some View {
@@ -173,10 +207,7 @@ struct Timeline: View {
     }
 
     private var controls: some View {
-        HStack {
-            Button("Newer", systemImage: "chevron.left") { select(selection + 1) }
-                .keyboardShortcut(.leftArrow, modifiers: [])
-                .disabled(selection == history.count - 1)
+        Group {
             switch layout {
             case .ruler:
                 HistoryRuler(history: history, selection: selection, scrubIndex: $scrubIndex) { index in
@@ -186,12 +217,7 @@ struct Timeline: View {
             case .thumbnails:
                 TimeRuler(history: history, selection: selection, select: select)
             }
-            Button("Older", systemImage: "chevron.right") { select(selection - 1) }
-                .keyboardShortcut(.rightArrow, modifiers: [])
-                .disabled(selection == 0)
         }
-        .labelStyle(.iconOnly)
-        .buttonStyle(.glass)
         .padding(.horizontal, layout == .thumbnails ? 12 : 0)
         .padding(.vertical, layout == .thumbnails ? 9 : 0)
         .background {
@@ -208,7 +234,7 @@ struct Timeline: View {
     }
 
     private var preview: some View {
-        ZStack(alignment: .topTrailing) {
+        ZStack {
             Color.black.ignoresSafeArea()
             let image = CaptureImage(url: history[selection].url, pixels: nil, actualSize: zoomed)
             if zoomed {
@@ -222,17 +248,6 @@ struct Timeline: View {
                     .contentShape(Rectangle())
                     .onTapGesture { expanded = false }
             }
-            HStack {
-                Button(zoomed ? "Fit to window" : "Actual size",
-                       systemImage: zoomed ? "minus.magnifyingglass" : "plus.magnifyingglass") {
-                    zoomed.toggle()
-                }
-                Button("Close", systemImage: "xmark") { expanded = false }
-                    .keyboardShortcut(.cancelAction)
-            }
-            .labelStyle(.iconOnly)
-            .buttonStyle(.glass)
-            .padding()
         }
         .onDisappear { zoomed = false }
     }
