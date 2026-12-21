@@ -56,6 +56,26 @@ nonisolated struct AppDatabase {
                 table.add(column: "transcript", .text)
             }
         }
+        migrator.registerMigration("v4_transcriptSearch") { db in
+            try db.execute(sql: """
+                CREATE VIRTUAL TABLE screenshotFTS USING fts5(
+                    transcript, content='screenshots', content_rowid='id'
+                );
+
+                CREATE TRIGGER screenshots_fts_insert AFTER INSERT ON screenshots BEGIN
+                    INSERT INTO screenshotFTS(rowid, transcript) VALUES (NEW.id, NEW.transcript);
+                END;
+
+                CREATE TRIGGER screenshots_fts_update AFTER UPDATE OF transcript, id ON screenshots
+                WHEN OLD.transcript IS NOT NEW.transcript OR OLD.id != NEW.id BEGIN
+                    INSERT INTO screenshotFTS(screenshotFTS, rowid, transcript)
+                    VALUES ('delete', OLD.id, OLD.transcript);
+                    INSERT INTO screenshotFTS(rowid, transcript) VALUES (NEW.id, NEW.transcript);
+                END;
+
+                INSERT INTO screenshotFTS(screenshotFTS) VALUES ('rebuild');
+                """)
+        }
         return migrator
     }
 
@@ -100,16 +120,30 @@ nonisolated struct AppDatabase {
             return try Row.fetchAll(db, sql: """
                 SELECT id, filename, capturedAt, lastSeenAt, dHash
                 FROM screenshots \(filter) ORDER BY capturedAt DESC, id DESC
-                """, arguments: date.map { [$0] } ?? []).map { row in
-                    let filename: String = row["filename"]
-                    return Screenshot(
-                        id: row["id"],
-                        url: screenshots.appending(path: filename),
-                        capturedAt: row["capturedAt"],
-                        lastSeenAt: row["lastSeenAt"],
-                        hash: row["dHash"]
-                    )
-                }
+                """, arguments: date.map { [$0] } ?? []).map(screenshot)
+        }
+    }
+
+    private func screenshot(from row: Row) -> Screenshot {
+        let filename: String = row["filename"]
+        return Screenshot(
+            id: row["id"],
+            url: screenshots.appending(path: filename),
+            capturedAt: row["capturedAt"],
+            lastSeenAt: row["lastSeenAt"],
+            hash: row["dHash"]
+        )
+    }
+
+    func search(query: String) throws -> [Screenshot] {
+        guard let pattern = FTS5Pattern(matchingAllTokensIn: query) else { return [] }
+        return try queue.read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT s.id, s.filename, s.capturedAt, s.lastSeenAt, s.dHash
+                FROM screenshotFTS JOIN screenshots AS s ON s.id = screenshotFTS.rowid
+                WHERE screenshotFTS MATCH ?
+                ORDER BY screenshotFTS.rank, s.capturedAt DESC, s.id DESC
+                """, arguments: [pattern]).map(screenshot)
         }
     }
 
