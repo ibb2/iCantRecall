@@ -135,15 +135,75 @@ nonisolated struct AppDatabase {
         )
     }
 
-    func search(query: String) throws -> [Screenshot] {
-        guard let pattern = FTS5Pattern(matchingAllTokensIn: query) else { return [] }
-        return try queue.read { db in
-            try Row.fetchAll(db, sql: """
+    struct SearchMatch: Identifiable {
+        let screenshot: Screenshot
+        let foundText: String
+        fileprivate let matchedIndices: [Int]
+        let exactPhrase: Bool
+
+        var id: Int64 { screenshot.id }
+    }
+
+    func search(query: String) throws -> [SearchMatch] {
+        try queue.read { db in
+            let tokenizer = try db.makeTokenizer(.unicode61())
+            let tokens = try tokenizer.tokenize(query: query).map(\.token)
+            // FTS normalises case and accents. Keep the spelling the user typed for display.
+            var start = query.startIndex
+            let displayTokens = tokens.map { token in
+                guard let range = query.range(of: token, options: [.caseInsensitive, .diacriticInsensitive],
+                                              range: start..<query.endIndex) else { return token }
+                start = range.upperBound
+                return String(query[range])
+            }
+            var seen = Set<String>()
+            let firstOccurrences = tokens.indices.filter { seen.insert(tokens[$0]).inserted }
+            let words = firstOccurrences.map { tokens[$0] }
+            guard !words.isEmpty else { return [] }
+
+            // Count distinct query words across the whole capture.
+            func matchingIDs(_ phrase: String) throws -> Set<Int64> {
+                try Int64.fetchSet(db, sql: "SELECT rowid FROM screenshotFTS WHERE screenshotFTS MATCH ?",
+                                   arguments: [phrase])
+            }
+            let phrase = tokens.joined(separator: " ")
+            let phraseIDs = tokens.count > 1 ? try matchingIDs("\"\(phrase)\"") : []
+            var hits: [Int64: [Int]] = [:]
+            if words.count > 1 {
+                for (index, word) in words.enumerated() {
+                    try Task.checkCancellation()
+                    for id in try matchingIDs("\"\(word)\"") {
+                        hits[id, default: []].append(index)
+                    }
+                }
+            }
+
+            let pattern = words.map { "\"\($0)\"" }.joined(separator: " OR ")
+            let rows = try Row.fetchCursor(db, sql: """
                 SELECT s.id, s.filename, s.capturedAt, s.lastSeenAt, s.dHash
                 FROM screenshotFTS JOIN screenshots AS s ON s.id = screenshotFTS.rowid
                 WHERE screenshotFTS MATCH ?
                 ORDER BY screenshotFTS.rank, s.capturedAt DESC, s.id DESC
-                """, arguments: [pattern]).map(screenshot)
+                """, arguments: [pattern])
+            var results: [SearchMatch] = []
+            while let row = try rows.next() {
+                try Task.checkCancellation()
+                let item = screenshot(from: row)
+                let indices = hits[item.id] ?? [0]
+                let exact = tokens.count == 1 || phraseIDs.contains(item.id)
+                let found = exact ? displayTokens.joined(separator: " ")
+                    : indices.map { displayTokens[firstOccurrences[$0]] }.joined(separator: ", ")
+                results.append(SearchMatch(screenshot: item, foundText: found, matchedIndices: indices,
+                                           exactPhrase: exact))
+            }
+            // Stable sorting preserves the database's relevance and recency within each tier.
+            return results.sorted {
+                if $0.exactPhrase != $1.exactPhrase { return $0.exactPhrase }
+                if $0.matchedIndices.count != $1.matchedIndices.count {
+                    return $0.matchedIndices.count > $1.matchedIndices.count
+                }
+                return $0.matchedIndices.lexicographicallyPrecedes($1.matchedIndices)
+            }
         }
     }
 

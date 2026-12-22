@@ -6,9 +6,8 @@ struct HomeSearch {
     // var date: String?
     // var contentType: String?
 
-    var isSearching: Bool {
-        !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
+    var searchTerm: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var isSearching: Bool { !searchTerm.isEmpty }
 }
 
 struct SearchHome: View {
@@ -24,17 +23,23 @@ struct SearchHome: View {
     var body: some View {
         GeometryReader { bounds in
             let searching = search.isSearching
-            VStack(spacing: 36) {
+            VStack(spacing: searching ? 20 : 36) {
                 if !searching {
                     greeting.transition(.opacity)
                 }
                 searchField
+                    .frame(width: min(600, bounds.size.width - 88))
+                if searching {
+                    SearchResults(query: search.searchTerm)
+                        .id(search.searchTerm)
+                        .frame(maxHeight: .infinity, alignment: .top)
+                }
                 // if searching {
                 //     filters.padding(.leading, 12).transition(.opacity)
                 // }
             }
-            .frame(width: min(600, bounds.size.width - 88))
-            .position(x: bounds.size.width / 2, y: searching ? 112 : bounds.size.height / 2)
+            .padding(.top, searching ? 66 : 0)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: searching ? .top : .center)
             .animation(reduceMotion ? nil : .smooth(duration: 0.36), value: searching)
         }
         .ignoresSafeArea(edges: .top)
@@ -170,6 +175,50 @@ struct SearchHome: View {
     //     .accessibilityLabel(title)
     //     .accessibilityValue(selection.wrappedValue ?? "Any")
     // }
+}
+
+private struct SearchResults: View {
+    let query: String
+
+    private enum SearchState {
+        case loading
+        case loaded([AppDatabase.SearchMatch])
+        case failed
+    }
+
+    @State private var state: SearchState = .loading
+
+    var body: some View {
+        VStack {
+            switch state {
+            case .loading:
+                ProgressView().controlSize(.small)
+            case .failed:
+                Text("Couldn’t search screenshot history.")
+                    .foregroundStyle(.secondary)
+            case .loaded(let matches) where matches.isEmpty:
+                Text("No matching screenshots")
+                    .foregroundStyle(.secondary)
+            case .loaded(let matches):
+                SearchCarousel(matches: matches)
+            }
+        }
+        .task {
+            do {
+                try await Task.sleep(for: .milliseconds(200))
+                let matches = try await Self.load(query)
+                try Task.checkCancellation()
+                state = .loaded(matches)
+            } catch {
+                if !Task.isCancelled { state = .failed }
+            }
+        }
+    }
+
+    @concurrent
+    private static func load(_ query: String) async throws -> [AppDatabase.SearchMatch] {
+        try AppDatabase.shared.get().search(query: query)
+    }
 }
 
 #Preview("Search") {
