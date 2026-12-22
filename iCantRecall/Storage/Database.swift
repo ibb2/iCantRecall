@@ -6,23 +6,64 @@
 //
 
 import Foundation
-import GRDB
+import SQLiteData
+import SQLiteVecData
+
+@Table("screenshots")
+nonisolated private struct ScreenshotRecord {
+    let id: Int64
+    let filename: String
+    let capturedAt: Date
+    var lastSeenAt: Date
+    var dHash: Int64?
+    var transcript: String?
+}
+
+@Table("screenshotFTS")
+nonisolated private struct TranscriptIndex: FTS5 {
+    let rowid: Int64
+    let transcript: String?
+}
+
+// Keep OCR text out of timeline and search result rows.
+@Selection
+nonisolated private struct ScreenshotMetadata {
+    let id: Int64
+    let filename: String
+    let capturedAt: Date
+    let lastSeenAt: Date
+    let dHash: Int64?
+}
+
+private extension ScreenshotRecord.TableColumns {
+    nonisolated var metadata: ScreenshotMetadata.Columns {
+        ScreenshotMetadata.Columns(id: id, filename: filename, capturedAt: capturedAt,
+                                   lastSeenAt: lastSeenAt, dHash: dHash)
+    }
+}
 
 nonisolated struct AppDatabase {
     static let shared: Result<AppDatabase, Error> = Result {
         try AppDatabase()
     }
 
-    private let queue: DatabaseQueue
+    private let database: any DatabaseWriter
     let screenshots: URL
 
     init(directory: URL = URL.applicationSupportDirectory.appending(path: "iCantRecall")) throws {
         let screenshots = directory.appending(path: "Screenshots", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: screenshots, withIntermediateDirectories: true)
         self.screenshots = screenshots
-        queue = try DatabaseQueue(path: directory.appending(path: "iCantRecall.sqlite").path(percentEncoded: false))
+        var configuration = Configuration()
+        configuration.prepareDatabase { db in
+            try db.loadSQLiteVecExtension()
+        }
+        database = try SQLiteData.defaultDatabase(
+            path: directory.appending(path: "iCantRecall.sqlite").path(percentEncoded: false),
+            configuration: configuration
+        )
 
-        try Self.migrator.migrate(queue)
+        try Self.migrator.migrate(database)
         try importMissingScreenshots()
     }
 
@@ -80,8 +121,8 @@ nonisolated struct AppDatabase {
     }
 
     private func importMissingScreenshots() throws {
-        let indexed = try queue.read { db in
-            try String.fetchSet(db, sql: "SELECT filename FROM screenshots")
+        let indexed = try database.read { db in
+            try Set(ScreenshotRecord.select(\.filename).fetchAll(db))
         }
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .creationDateKey, .contentModificationDateKey]
         let files = try FileManager.default.contentsOfDirectory(
@@ -92,16 +133,16 @@ nonisolated struct AppDatabase {
         }
         guard !missing.isEmpty else { return }
 
-        try queue.write { db in
-            let insert = try db.makeStatement(sql: """
-                INSERT INTO screenshots (filename, capturedAt, lastSeenAt) VALUES (?, ?, ?)
-                ON CONFLICT(filename) DO NOTHING
-                """)
+        try database.write { db in
             for file in missing {
                 let values = try file.resourceValues(forKeys: keys)
                 guard values.isRegularFile == true,
                       let date = values.creationDate ?? values.contentModificationDate else { continue }
-                try insert.execute(arguments: [file.lastPathComponent, date, date])
+                try #sql("""
+                    INSERT INTO screenshots (filename, capturedAt, lastSeenAt)
+                    VALUES (\(bind: file.lastPathComponent), \(bind: date), \(bind: date))
+                    ON CONFLICT(filename) DO NOTHING
+                    """).execute(db)
             }
         }
     }
@@ -115,24 +156,19 @@ nonisolated struct AppDatabase {
     }
 
     func allScreenshots(since date: Date? = nil) throws -> [Screenshot] {
-        try queue.read { db in
-            let filter = date == nil ? "" : "WHERE capturedAt >= ?"
-            return try Row.fetchAll(db, sql: """
-                SELECT id, filename, capturedAt, lastSeenAt, dHash
-                FROM screenshots \(filter) ORDER BY capturedAt DESC, id DESC
-                """, arguments: date.map { [$0] } ?? []).map(screenshot)
+        try database.read { db in
+            try ScreenshotRecord
+                .where { if let date { $0.capturedAt >= date } }
+                .order { ($0.capturedAt.desc(), $0.id.desc()) }
+                .select { $0.metadata }
+                .fetchAll(db)
+                .map(screenshot)
         }
     }
 
-    private func screenshot(from row: Row) -> Screenshot {
-        let filename: String = row["filename"]
-        return Screenshot(
-            id: row["id"],
-            url: screenshots.appending(path: filename),
-            capturedAt: row["capturedAt"],
-            lastSeenAt: row["lastSeenAt"],
-            hash: row["dHash"]
-        )
+    private func screenshot(from row: ScreenshotMetadata) -> Screenshot {
+        Screenshot(id: row.id, url: screenshots.appending(path: row.filename),
+                   capturedAt: row.capturedAt, lastSeenAt: row.lastSeenAt, hash: row.dHash)
     }
 
     struct SearchMatch: Identifiable {
@@ -145,7 +181,7 @@ nonisolated struct AppDatabase {
     }
 
     func search(query: String) throws -> [SearchMatch] {
-        try queue.read { db in
+        try database.read { db in
             let tokenizer = try db.makeTokenizer(.unicode61())
             let tokens = try tokenizer.tokenize(query: query).map(\.token)
             // FTS normalises case and accents. Keep the spelling the user typed for display.
@@ -163,8 +199,7 @@ nonisolated struct AppDatabase {
 
             // Count distinct query words across the whole capture.
             func matchingIDs(_ phrase: String) throws -> Set<Int64> {
-                try Int64.fetchSet(db, sql: "SELECT rowid FROM screenshotFTS WHERE screenshotFTS MATCH ?",
-                                   arguments: [phrase])
+                try Set(TranscriptIndex.where { $0.match(phrase) }.select(\.rowid).fetchAll(db))
             }
             let phrase = tokens.joined(separator: " ")
             let phraseIDs = tokens.count > 1 ? try matchingIDs("\"\(phrase)\"") : []
@@ -179,12 +214,12 @@ nonisolated struct AppDatabase {
             }
 
             let pattern = words.map { "\"\($0)\"" }.joined(separator: " OR ")
-            let rows = try Row.fetchCursor(db, sql: """
-                SELECT s.id, s.filename, s.capturedAt, s.lastSeenAt, s.dHash
-                FROM screenshotFTS JOIN screenshots AS s ON s.id = screenshotFTS.rowid
-                WHERE screenshotFTS MATCH ?
-                ORDER BY screenshotFTS.rank, s.capturedAt DESC, s.id DESC
-                """, arguments: [pattern])
+            let rows = try TranscriptIndex
+                .where { $0.match(pattern) }
+                .join(ScreenshotRecord.all) { $0.rowid.eq($1.id) }
+                .order { ($0.rank, $1.capturedAt.desc(), $1.id.desc()) }
+                .select { $1.metadata }
+                .fetchCursor(db)
             var results: [SearchMatch] = []
             while let row = try rows.next() {
                 try Task.checkCancellation()
@@ -208,34 +243,37 @@ nonisolated struct AppDatabase {
     }
 
     func latestScreenshot() throws -> (url: URL, hash: Int64?)? {
-        try queue.read { db in
-            guard let row = try Row.fetchOne(db, sql: """
-                SELECT filename, dHash FROM screenshots ORDER BY capturedAt DESC, id DESC LIMIT 1
-                """) else { return nil }
-            let filename: String = row["filename"]
-            return (screenshots.appending(path: filename), row["dHash"])
+        try database.read { db in
+            let latest = try ScreenshotRecord
+                .order { ($0.capturedAt.desc(), $0.id.desc()) }
+                .limit(1)
+                .select { ($0.filename, $0.dHash) }
+                .fetchOne(db)
+            return latest.map { (screenshots.appending(path: $0.0), $0.1) }
         }
     }
 
     func updateScreenshot(url: URL, hash: Int64, seenAt: Date?) throws {
-        try queue.write { db in
-            try db.execute(sql: """
-                UPDATE screenshots SET dHash = ?, lastSeenAt = COALESCE(?, lastSeenAt)
-                WHERE filename = ?
-                """, arguments: [hash, seenAt, url.lastPathComponent])
+        try database.write { db in
+            try ScreenshotRecord.where { $0.filename.eq(url.lastPathComponent) }
+                .update {
+                    $0.dHash = #bind(hash)
+                    if let seenAt { $0.lastSeenAt = #bind(seenAt) }
+                }
+                .execute(db)
         }
     }
 
     // nil means OCR is pending. An empty string means no text was found.
     func transcript(for id: Int64) throws -> String? {
-        try queue.read { db in
-            try String.fetchOne(db, sql: "SELECT transcript FROM screenshots WHERE id = ?", arguments: [id])
+        try database.read { db in
+            try ScreenshotRecord.find(id).select(\.transcript).fetchOne(db) ?? nil
         }
     }
 
     func saveTranscript(_ text: String, for id: Int64) async throws {
-        try await queue.write { db in
-            try db.execute(sql: "UPDATE screenshots SET transcript = ? WHERE id = ?", arguments: [text, id])
+        try await database.write { db in
+            try ScreenshotRecord.find(id).update { $0.transcript = #bind(text) }.execute(db)
         }
     }
 
@@ -244,28 +282,28 @@ nonisolated struct AppDatabase {
         var lastID: Int64 = 0
         while true {
             try Task.checkCancellation()
-            let batch = try await queue.read { [lastID] db in
-                try Row.fetchAll(db, sql: """
-                    SELECT id, filename FROM screenshots
-                    WHERE transcript IS NULL AND id > ? ORDER BY id LIMIT 100
-                    """, arguments: [lastID]).map { row -> (id: Int64, filename: String) in
-                        (row["id"], row["filename"])
-                    }
+            let batch = try await database.read { [lastID] db in
+                try ScreenshotRecord
+                    .where { $0.transcript.is(nil) && $0.id > lastID }
+                    .order(by: \.id)
+                    .limit(100)
+                    .select { ($0.id, $0.filename) }
+                    .fetchAll(db)
             }
             guard !batch.isEmpty else { return }
 
-            for item in batch {
+            for (id, filename) in batch {
                 try Task.checkCancellation()
-                lastID = item.id
+                lastID = id
                 let text: String
                 do {
-                    text = try await ocr.extractText(from: screenshots.appending(path: item.filename))
+                    text = try await ocr.extractText(from: screenshots.appending(path: filename))
                 } catch {
                     try Task.checkCancellation()
-                    print("OCR failed for \(item.filename): \(error)")
+                    print("OCR failed for \(filename): \(error)")
                     continue
                 }
-                try await saveTranscript(text, for: item.id)
+                try await saveTranscript(text, for: id)
             }
         }
     }
@@ -293,14 +331,11 @@ nonisolated struct AppDatabase {
         }
         let filename = url.lastPathComponent
         do {
-            let id = try queue.write { db in
-                try db.execute(
-                    sql: """
-                        INSERT INTO screenshots (filename, capturedAt, lastSeenAt, dHash)
-                        VALUES (?, ?, ?, ?)
-                        """,
-                    arguments: [filename, capturedAt, capturedAt, hash]
-                )
+            let id = try database.write { db in
+                try ScreenshotRecord.insert {
+                    ScreenshotRecord.Draft(filename: filename, capturedAt: capturedAt,
+                                           lastSeenAt: capturedAt, dHash: hash, transcript: nil)
+                }.execute(db)
                 return db.lastInsertedRowID
             }
             print("Screenshot saved to \(url.path(percentEncoded: false))")
