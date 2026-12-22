@@ -18,6 +18,7 @@ final class ScreenCapture {
     @ObservationIgnored private var timer: Task<Void, Never>?
     private(set) var lastCapture: Date?
     private let ocr = OCRService()
+    private(set) var lastCaptureImage: CGImage?
 
 
     init(automaticallyCapture: Bool = true) {
@@ -91,6 +92,7 @@ final class ScreenCapture {
 
                 let id = try database.saveScreenshot(png: png, hash: hash, capturedAt: capturedAt)
                 lastCapture = capturedAt
+                lastCaptureImage = screenshot
                 do {
                     let text = try await ocr.extractText(screenshot: screenshot)
                     try await database.saveTranscript(text, for: id)

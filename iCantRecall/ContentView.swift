@@ -59,3 +59,7 @@ struct CaptureControls: View {
 #Preview {
     ContentView(capture: ScreenCapture(automaticallyCapture: false))
 }
+
+#Preview {
+    CaptureControls(capture: ScreenCapture(automaticallyCapture: false))
+}
