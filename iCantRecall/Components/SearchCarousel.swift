@@ -1,141 +1,106 @@
 import SwiftUI
 
-struct SearchCarousel: View {
+struct SearchCarousel<Placeholder: View>: View {
+    let title: String
     let matches: [AppDatabase.SearchMatch]
+    let columns: Int
+    let cardWidth: CGFloat
+    @ViewBuilder let placeholder: () -> Placeholder
+
     @State private var position: Int? = 0
-    @State private var showingDetail = false
+    @State private var detail: AppDatabase.SearchMatch?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var selection: Int { position ?? 0 }
+    private var lastStart: Int { max(0, matches.count - columns) }
+    private var start: Int { min(position ?? 0, lastStart) }
+    private var imageHeight: CGFloat { (cardWidth - 20) / 1.6 }
 
     var body: some View {
-        GeometryReader { bounds in
-            let compact = bounds.size.height < 445
-            let thumbnailWidth: CGFloat = compact ? 60 : 88
-            let stripHeight: CGFloat = matches.count == 1 ? 0 : thumbnailWidth * 0.6 + 24
-            let imageHeight = max(1, bounds.size.height - stripHeight - (compact ? 64 : 92))
-            let width = min(bounds.size.width * 0.72, imageHeight * 1.6)
-            VStack(spacing: compact ? 12 : 20) {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(title)
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                if lastStart > 0 {
+                    Button("Previous \(title.lowercased())", systemImage: "chevron.left") {
+                        move(to: max(0, start - columns))
+                    }
+                    .disabled(start == 0)
+                    Button("Next \(title.lowercased())", systemImage: "chevron.right") {
+                        move(to: min(lastStart, start + columns))
+                    }
+                    .disabled(start == lastStart)
+                }
+            }
+            .frame(height: 24)
+            .labelStyle(.iconOnly)
+            .buttonStyle(.glass)
+            .controlSize(.small)
+
+            if matches.isEmpty {
+                placeholder()
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: imageHeight + 62)
+                    .background(.quaternary.opacity(0.35), in: .rect(cornerRadius: 18))
+            } else {
                 ScrollView(.horizontal) {
-                    LazyHStack(spacing: 24) {
+                    LazyHStack(spacing: 12) {
                         ForEach(matches.indices, id: \.self) { index in
-                            card(index, width: width)
-                                .opacity(index == selection ? 1 : 0.52)
-                                .scaleEffect(index == selection || reduceMotion ? 1 : 0.95)
-                                .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: selection)
+                            card(matches[index])
                         }
                     }
                     .scrollTargetLayout()
                 }
-                .contentMargins(.horizontal, (bounds.size.width - width) / 2, for: .scrollContent)
-                .scrollTargetBehavior(.viewAligned(limitBehavior: .alwaysByOne, anchor: .center))
-                .scrollPosition(id: $position, anchor: .center)
+                .scrollTargetBehavior(.viewAligned)
+                .scrollPosition(id: $position, anchor: .leading)
                 .scrollIndicators(.hidden)
-                .mask(edgeFade)
-                .frame(maxHeight: .infinity)
-                if matches.count > 1 {
-                    strip(size: thumbnailWidth)
-                        .frame(maxWidth: min(860, bounds.size.width - 48))
-                }
+                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                .frame(height: imageHeight + 62)
             }
-            .padding(.bottom, compact ? 12 : 24)
         }
-        .sheet(isPresented: $showingDetail) {
-            SearchDetail(match: matches[selection])
+        .sheet(item: $detail) { match in
+            SearchDetail(match: match)
         }
     }
 
-    private var edgeFade: LinearGradient {
-        LinearGradient(colors: [.clear, .black, .black, .black, .black, .black, .black, .black, .clear],
-                       startPoint: .leading, endPoint: .trailing)
-    }
-
-    private func card(_ index: Int, width: CGFloat) -> some View {
-        let match = matches[index]
-        return Button {
-            position = index
-            showingDetail = true
+    private func card(_ match: AppDatabase.SearchMatch) -> some View {
+        Button {
+            detail = match
         } label: {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
+            VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 3) {
                     match.foundLabel
                         .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                         .help(match.foundText)
-                    Spacer()
                     Text(match.shortDate)
+                        .font(.caption)
+                        .lineLimit(1)
                         .foregroundStyle(.secondary)
-                        .fixedSize()
                 }
-                CaptureImage(url: match.screenshot.url, pixels: 1600)
+                .padding(.horizontal, 3)
+                .frame(width: cardWidth - 20, alignment: .leading)
+                CaptureImage(url: match.screenshot.url, pixels: Int(cardWidth * 2))
                     .scaledToFill()
-                    .frame(width: width, height: width / 1.6)
-                    .clipShape(.rect(cornerRadius: 16))
-                    .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(.primary.opacity(0.1)) }
-                    .shadow(color: .black.opacity(0.1), radius: 6, y: 3)
+                    .frame(width: cardWidth - 20, height: imageHeight)
+                    .clipShape(.rect(cornerRadius: 10))
+                    .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.1)) }
             }
-            .frame(width: width)
-            .contentShape(Rectangle())
+            .padding(10)
+            .background(.regularMaterial, in: .rect(cornerRadius: 18))
+            .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(.primary.opacity(0.09)) }
+            .contentShape(.rect(cornerRadius: 18))
         }
         .buttonStyle(.plain)
-        .help("Open screenshot")
+        .accessibilityHint("Open screenshot")
     }
 
-    private func strip(size: CGFloat) -> some View {
-        HStack(spacing: 10) {
-            Button("Previous result", systemImage: "chevron.left") { select(selection - 1) }
-                .disabled(selection == 0)
-            ScrollViewReader { reader in
-                ScrollView(.horizontal) {
-                    LazyHStack(spacing: 10) {
-                        ForEach(matches.indices, id: \.self) { index in
-                            let match = matches[index]
-                            Button {
-                                select(index)
-                            } label: {
-                                CaptureImage(url: match.screenshot.url, pixels: 200)
-                                    .scaledToFill()
-                                    .frame(width: size, height: size * 0.6)
-                                    .clipShape(.rect(cornerRadius: 6))
-                                    .opacity(selection == index ? 1 : 0.65)
-                                    .overlay {
-                                        if selection == index {
-                                            RoundedRectangle(cornerRadius: 8)
-                                                .stroke(Color.accentColor, lineWidth: 2)
-                                                .padding(-3)
-                                        }
-                                    }
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Result \(index + 1), \(match.shortDate)")
-                            .accessibilityAddTraits(selection == index ? .isSelected : [])
-                            .help(match.shortDate)
-                            .id(index)
-                        }
-                    }
-                    .padding(5)
-                }
-                .scrollIndicators(.hidden)
-                .frame(maxWidth: CGFloat(matches.count) * (size + 10))
-                .frame(height: size * 0.6 + 10)
-                .onChange(of: selection) { _, index in
-                    withAnimation(reduceMotion ? nil : .smooth(duration: 0.22)) {
-                        reader.scrollTo(index, anchor: .center)
-                    }
-                }
-            }
-            Button("Next result", systemImage: "chevron.right") { select(selection + 1) }
-                .disabled(selection == matches.count - 1)
+    private func move(to index: Int) {
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.28)) {
+            position = index
         }
-        .labelStyle(.iconOnly)
-        .buttonStyle(.borderless)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 7)
-        .glassEffect(.regular, in: .rect(cornerRadius: 22))
-    }
-
-    private func select(_ index: Int) {
-        guard matches.indices.contains(index) else { return }
-        withAnimation(reduceMotion ? nil : .smooth(duration: 0.28)) { position = index }
     }
 }
 

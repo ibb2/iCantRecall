@@ -247,20 +247,7 @@ nonisolated struct AppDatabase {
         }
     }
 
-    @concurrent
-    func search(query: String) async throws -> [SearchMatch] {
-        let visual: [SearchMatch]
-        do {
-            visual = try await visualSearch(query: query, minimumSimilarity: 0.21)
-        } catch {
-            try Task.checkCancellation()
-            print("Visual search failed: \(error)")
-            visual = []
-        }
-        return try textSearch(query: query, visual: visual)
-    }
-
-    private func textSearch(query: String, visual: [SearchMatch]) throws -> [SearchMatch] {
+    func textSearch(query: String) throws -> [SearchMatch] {
         try Task.checkCancellation()
         let embedding = TranscriptEmbedding.shared?.query(for: query)
         return try database.read { db in
@@ -277,7 +264,7 @@ nonisolated struct AppDatabase {
             var seen = Set<String>()
             let firstOccurrences = tokens.indices.filter { seen.insert(tokens[$0]).inserted }
             let words = firstOccurrences.map { tokens[$0] }
-            guard !words.isEmpty else { return visual }
+            guard !words.isEmpty else { return [] }
 
             // Count distinct query words across the whole capture.
             func matchingIDs(_ phrase: String) throws -> Set<Int64> {
@@ -331,25 +318,13 @@ nonisolated struct AppDatabase {
                     print("Semantic search failed: \(error)")
                 }
             }
-            // Preserve complete text hits. Alternate ranks because the two models'
-            // cosine scores are on different scales.
-            let complete = results.prefix { $0.matchedIndices.count == words.count }
-            let partial = results.dropFirst(complete.count)
-            let partialByID = Dictionary(uniqueKeysWithValues: partial.map { ($0.id, $0) })
-            var ranked = Array(complete)
-            var included = Set(complete.map(\.id))
-            for i in 0..<max(visual.count, related.count) {
-                if i < visual.count, included.insert(visual[i].id).inserted {
-                    ranked.append(visual[i])
-                }
-                if i < related.count, included.insert(related[i].id).inserted {
-                    let row = related[i]
-                    ranked.append(partialByID[row.id] ?? SearchMatch(
-                        screenshot: screenshot(from: row), foundText: query, matchedIndices: [], exactPhrase: false
-                    ))
-                }
+            // Keep literal hits in query order before related passages.
+            let literalIDs = Set(results.map(\.id))
+            for row in related where !literalIDs.contains(row.id) {
+                results.append(SearchMatch(screenshot: screenshot(from: row), foundText: query,
+                                           matchedIndices: [], exactPhrase: false))
             }
-            return ranked + partial.filter { !included.contains($0.id) }
+            return results
         }
     }
 

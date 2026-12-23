@@ -197,6 +197,52 @@ private struct SearchResults: View {
     let query: String
     let mode: SearchMode
 
+    var body: some View {
+        GeometryReader { bounds in
+            let inset: CGFloat = bounds.size.width < 800 ? 24 : 40
+            let width = bounds.size.width - inset * 2
+            // Reserve both headers, captions and margins before fitting the 16:10 images.
+            let availableHeight = (bounds.size.height - 40) / 2 - 32 - 62
+            let target = min(350, max(160, availableHeight * 1.6 + 20))
+            let columns = max(2, Int(ceil((width + 12) / (target + 12))))
+            let cardWidth = (width + 12) / CGFloat(columns) - 12
+            ScrollView {
+                VStack(spacing: 20) {
+                    if mode != .visual {
+                        SearchRow(query: query, kind: mode == .semantic ? .semantic : .text,
+                                  columns: columns, cardWidth: cardWidth)
+                    }
+                    if mode != .semantic {
+                        SearchRow(query: query, kind: .visual(minimumSimilarity: mode == .all ? 0.21 : -1),
+                                  columns: columns, cardWidth: cardWidth)
+                    }
+                }
+                .padding(.horizontal, inset)
+                .padding(.bottom, 20)
+            }
+            .scrollBounceBehavior(.basedOnSize, axes: .vertical)
+        }
+    }
+}
+
+private struct SearchRow: View {
+    enum Kind {
+        case text, semantic, visual(minimumSimilarity: Double)
+
+        var title: String {
+            switch self {
+            case .text: "Text matches"
+            case .semantic: "Semantic matches"
+            case .visual: "Visual matches"
+            }
+        }
+    }
+
+    let query: String
+    let kind: Kind
+    let columns: Int
+    let cardWidth: CGFloat
+
     private enum SearchState {
         case loading
         case loaded([AppDatabase.SearchMatch], indexed: Int? = nil)
@@ -207,37 +253,24 @@ private struct SearchResults: View {
     @State private var state: SearchState = .loading
 
     var body: some View {
-        VStack {
+        SearchCarousel(title: kind.title, matches: matches, columns: columns, cardWidth: cardWidth) {
             switch state {
             case .loading:
                 ProgressView().controlSize(.small)
             case .failed:
-                Text("Couldn’t search screenshot history.")
-                    .foregroundStyle(.secondary)
+                Text("Couldn’t load these matches.")
             case .unavailable:
                 Text("The English sentence model couldn’t process this search.")
-                    .foregroundStyle(.secondary)
             case .loaded(_, .some(0)):
                 Text("No screenshots indexed for semantic search yet.")
-                    .foregroundStyle(.secondary)
-            case .loaded(let matches, let indexed):
-                if let indexed {
-                    Text("Closest matches by meaning · \(indexed) screenshots indexed")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
-                if matches.isEmpty {
-                    Text("No matching screenshots")
-                        .foregroundStyle(.secondary)
-                } else {
-                    SearchCarousel(matches: matches)
-                }
+            case .loaded:
+                Text("No matching screenshots")
             }
         }
         .task {
             do {
                 try await Task.sleep(for: .milliseconds(200))
-                let result = try await Self.load(query, mode: mode)
+                let result = try await Self.load(query, kind: kind)
                 try Task.checkCancellation()
                 state = result
             } catch {
@@ -246,12 +279,18 @@ private struct SearchResults: View {
         }
     }
 
+    private var matches: [AppDatabase.SearchMatch] {
+        if case .loaded(let matches, _) = state { return matches }
+        return []
+    }
+
     @concurrent
-    private static func load(_ query: String, mode: SearchMode) async throws -> SearchState {
+    private static func load(_ query: String, kind: Kind) async throws -> SearchState {
         let database = try AppDatabase.shared.get()
-        switch mode {
-        case .all: return .loaded(try await database.search(query: query))
-        case .visual: return .loaded(try await database.visualSearch(query: query))
+        switch kind {
+        case .text: return .loaded(try database.textSearch(query: query))
+        case .visual(let minimum):
+            return .loaded(try await database.visualSearch(query: query, minimumSimilarity: minimum))
         case .semantic: break
         }
         switch try database.semanticSearch(query: query) {
