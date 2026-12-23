@@ -195,6 +195,7 @@ private extension AppDatabase.SearchMatch {
     }
 
     var foundLabel: Text {
-        Text("Found \(Text(foundText).bold())")
+        if isSemantic { return Text("Related to \(Text(foundText).bold())") }
+        return Text("Found \(Text(foundText).bold())")
     }
 }

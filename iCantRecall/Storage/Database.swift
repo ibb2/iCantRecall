@@ -117,6 +117,40 @@ nonisolated struct AppDatabase {
                 INSERT INTO screenshotFTS(screenshotFTS) VALUES ('rebuild');
                 """)
         }
+        migrator.registerMigration("v5_semanticSearch") { db in
+            try db.execute(sql: """
+                CREATE VIRTUAL TABLE passageVectors USING vec0(
+                    embedding FLOAT[512] distance_metric=cosine
+                );
+                CREATE TABLE passages (
+                    id INTEGER PRIMARY KEY,
+                    screenshotID INTEGER NOT NULL REFERENCES screenshots(id) ON DELETE CASCADE
+                );
+                CREATE INDEX passagesByScreenshot ON passages(screenshotID);
+
+                CREATE TRIGGER invalidatePassages AFTER UPDATE OF transcript ON screenshots
+                WHEN OLD.transcript IS NOT NEW.transcript BEGIN
+                    DELETE FROM passages WHERE screenshotID = OLD.id;
+                END;
+                CREATE TRIGGER deletePassageVector AFTER DELETE ON passages BEGIN
+                    DELETE FROM passageVectors WHERE rowid = OLD.id;
+                END;
+                """)
+        }
+        migrator.registerMigration("v6_miniLM") { db in
+            // The previous model used a different vector space. Rebuild from existing OCR.
+            try db.execute(sql: """
+                DROP TRIGGER deletePassageVector;
+                DELETE FROM passages;
+                DROP TABLE passageVectors;
+                CREATE VIRTUAL TABLE passageVectors USING vec0(
+                    embedding FLOAT[384] distance_metric=cosine
+                );
+                CREATE TRIGGER deletePassageVector AFTER DELETE ON passages BEGIN
+                    DELETE FROM passageVectors WHERE rowid = OLD.id;
+                END;
+                """)
+        }
         return migrator
     }
 
@@ -178,10 +212,13 @@ nonisolated struct AppDatabase {
         let exactPhrase: Bool
 
         var id: Int64 { screenshot.id }
+        var isSemantic: Bool { matchedIndices.isEmpty }
     }
 
     func search(query: String) throws -> [SearchMatch] {
-        try database.read { db in
+        try Task.checkCancellation()
+        let embedding = TranscriptEmbedding.shared?.query(for: query)
+        return try database.read { db in
             let tokenizer = try db.makeTokenizer(.unicode61())
             let tokens = try tokenizer.tokenize(query: query).map(\.token)
             // FTS normalises case and accents. Keep the spelling the user typed for display.
@@ -232,14 +269,84 @@ nonisolated struct AppDatabase {
                                            exactPhrase: exact))
             }
             // Stable sorting preserves the database's relevance and recency within each tier.
-            return results.sorted {
+            results.sort {
                 if $0.exactPhrase != $1.exactPhrase { return $0.exactPhrase }
                 if $0.matchedIndices.count != $1.matchedIndices.count {
                     return $0.matchedIndices.count > $1.matchedIndices.count
                 }
                 return $0.matchedIndices.lexicographicallyPrecedes($1.matchedIndices)
             }
+            guard let embedding else { return results }
+            try Task.checkCancellation()
+            do {
+                let related = try semanticMatches(embedding, in: db)
+                // Keep complete matches first. Promote partial matches that also match by meaning.
+                let complete = results.prefix { $0.matchedIndices.count == words.count }
+                let partial = results.dropFirst(complete.count)
+                let completeIDs = Set(complete.map(\.id))
+                let partialByID = Dictionary(uniqueKeysWithValues: partial.map { ($0.id, $0) })
+                let ranked = related.filter { !completeIDs.contains($0.id) }.map {
+                    partialByID[$0.id] ?? SearchMatch(screenshot: screenshot(from: $0), foundText: query,
+                                                      matchedIndices: [], exactPhrase: false)
+                }
+                let rankedIDs = Set(ranked.map(\.id))
+                return Array(complete) + ranked + partial.filter { !rankedIDs.contains($0.id) }
+            } catch {
+                print("Semantic search failed: \(error)")
+            }
+            return results
         }
+    }
+
+    enum SemanticResults {
+        case unavailable
+        case matches([SearchMatch], indexed: Int)
+    }
+
+    func semanticSearch(query: String) throws -> SemanticResults {
+        try Task.checkCancellation()
+        guard let embedding = TranscriptEmbedding.shared?.query(for: query) else { return .unavailable }
+        return try database.read { db in
+            let indexed = try #sql("SELECT COUNT(DISTINCT screenshotID) FROM passages", as: Int.self)
+                .fetchOne(db) ?? 0
+            try Task.checkCancellation()
+            // In Semantic mode, show the nearest results even below the combined search cutoff.
+            let rows = try semanticMatches(embedding, in: db, maximumDistance: 2)
+            return .matches(rows.map {
+                SearchMatch(screenshot: screenshot(from: $0), foundText: query,
+                            matchedIndices: [], exactPhrase: false)
+            }, indexed: indexed)
+        }
+    }
+
+    private func semanticMatches(_ query: TranscriptEmbedding.Query, in db: Database,
+                                 maximumDistance: Double = 0.63) throws -> [ScreenshotMetadata] {
+        // Score only the nearest passages. Group before boosting so a long
+        // transcript cannot win just by repeating similar passages.
+        let boost: SQLQueryExpression<Double>
+        if let terms = query.expandedTerms {
+            boost = #sql("""
+                CASE WHEN p.screenshotID IN (SELECT rowid FROM screenshotFTS WHERE screenshotFTS MATCH \(bind: terms))
+                THEN 0.16 ELSE 0.0 END
+                """, as: Double.self)
+        } else {
+            boost = #sql("0.0", as: Double.self)
+        }
+        return try #sql("""
+            WITH nearest AS MATERIALIZED (
+                SELECT rowid, distance FROM passageVectors
+                WHERE embedding MATCH \(bind: query.vector) AND k = 160
+            ), ranked AS MATERIALIZED (
+                SELECT p.screenshotID AS id, MIN(n.distance) - \(boost) AS score
+                FROM nearest n JOIN passages p ON p.id = n.rowid
+                GROUP BY p.screenshotID
+            )
+            SELECT s.id, s.filename, s.capturedAt, s.lastSeenAt, s.dHash
+            FROM ranked r JOIN screenshots s ON s.id = r.id
+            WHERE r.score <= \(bind: maximumDistance)
+            ORDER BY r.score, s.capturedAt DESC, s.id DESC
+            LIMIT 20
+            """, as: ScreenshotMetadata.self).fetchAll(db)
     }
 
     func latestScreenshot() throws -> (url: URL, hash: Int64?)? {
@@ -271,9 +378,60 @@ nonisolated struct AppDatabase {
         }
     }
 
+    @concurrent
     func saveTranscript(_ text: String, for id: Int64) async throws {
         try await database.write { db in
             try ScreenshotRecord.find(id).update { $0.transcript = #bind(text) }.execute(db)
+        }
+        if !text.isEmpty, let model = TranscriptEmbedding.shared {
+            try await indexTranscript(text, for: id, using: model)
+        }
+    }
+
+    private func indexTranscript(_ text: String, for id: Int64, using model: TranscriptEmbedding) async throws {
+        do {
+            let vectors = try model.passages(in: text)
+            guard !vectors.isEmpty else { return }
+            try await database.write { db in
+                // OCR may have changed or another task may have indexed this capture.
+                guard try #sql("""
+                    SELECT id FROM screenshots WHERE id = \(bind: id) AND transcript = \(bind: text)
+                    AND NOT EXISTS (SELECT 1 FROM passages WHERE screenshotID = screenshots.id)
+                    """, as: Int64.self).fetchOne(db) != nil else { return }
+                for vector in vectors {
+                    try db.execute(sql: "INSERT INTO passages(screenshotID) VALUES (?)", arguments: [id])
+                    try db.execute(sql: "INSERT INTO passageVectors(rowid, embedding) VALUES (?, ?)",
+                                   arguments: [db.lastInsertedRowID, vector])
+                }
+            }
+        } catch {
+            try Task.checkCancellation()
+            print("Failed to index screenshot \(id): \(error)")
+        }
+    }
+
+    @concurrent
+    func backfillEmbeddings() async throws {
+        guard let model = TranscriptEmbedding.shared else { return }
+        var before = Int64.max
+        while true {
+            try Task.checkCancellation()
+            let batch = try await database.read { [before] db in
+                try ScreenshotRecord
+                    .where {
+                        $0.id < before && $0.transcript.neq("")
+                        && #sql("NOT EXISTS (SELECT 1 FROM passages WHERE screenshotID = screenshots.id)", as: Bool.self)
+                    }
+                    .order { $0.id.desc() }
+                    .limit(32)
+                    .select { ($0.id, $0.transcript) }
+                    .fetchAll(db)
+            }
+            guard !batch.isEmpty else { return }
+            for (id, text) in batch {
+                before = id
+                if let text { try await indexTranscript(text, for: id, using: model) }
+            }
         }
     }
 

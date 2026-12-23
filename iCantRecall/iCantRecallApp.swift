@@ -14,6 +14,13 @@ struct iCantRecallApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView(capture: capture)
+                .task(priority: .background) {
+                    do {
+                        try await AppDatabase.shared.get().backfillEmbeddings()
+                    } catch {
+                        if !Task.isCancelled { print("Semantic indexing failed: \(error)") }
+                    }
+                }
         }
         .defaultSize(width: 1080, height: 760)
         .windowStyle(.hiddenTitleBar)

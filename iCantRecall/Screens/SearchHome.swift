@@ -2,6 +2,7 @@ import SwiftUI
 
 struct HomeSearch {
     var query = ""
+    var semanticOnly = false
     // var application: String?
     // var date: String?
     // var contentType: String?
@@ -30,7 +31,8 @@ struct SearchHome: View {
                 searchField
                     .frame(width: min(600, bounds.size.width - 88))
                 if searching {
-                    SearchResults(query: search.searchTerm)
+                    SearchResults(query: search.searchTerm, semanticOnly: search.semanticOnly)
+                        .id(search.semanticOnly)
                         .id(search.searchTerm)
                         .frame(maxHeight: .infinity, alignment: .top)
                 }
@@ -96,6 +98,11 @@ struct SearchHome: View {
                 }
 
             if !search.query.isEmpty {
+                Toggle("Semantic", systemImage: "sparkle.magnifyingglass", isOn: $search.semanticOnly)
+                    .toggleStyle(.button)
+                    .font(.callout)
+                    .controlSize(.small)
+                    .help("Show the closest matches by meaning, including weaker matches")
                 Button("Clear search", systemImage: "xmark.circle.fill") {
                     search = HomeSearch()
                     focused = true
@@ -179,10 +186,12 @@ struct SearchHome: View {
 
 private struct SearchResults: View {
     let query: String
+    let semanticOnly: Bool
 
     private enum SearchState {
         case loading
-        case loaded([AppDatabase.SearchMatch])
+        case loaded([AppDatabase.SearchMatch], indexed: Int? = nil)
+        case unavailable
         case failed
     }
 
@@ -196,19 +205,32 @@ private struct SearchResults: View {
             case .failed:
                 Text("Couldn’t search screenshot history.")
                     .foregroundStyle(.secondary)
-            case .loaded(let matches) where matches.isEmpty:
-                Text("No matching screenshots")
+            case .unavailable:
+                Text("The English sentence model couldn’t process this search.")
                     .foregroundStyle(.secondary)
-            case .loaded(let matches):
-                SearchCarousel(matches: matches)
+            case .loaded(_, .some(0)):
+                Text("No screenshots indexed for semantic search yet.")
+                    .foregroundStyle(.secondary)
+            case .loaded(let matches, let indexed):
+                if let indexed {
+                    Text("Closest matches by meaning · \(indexed) screenshots indexed")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                if matches.isEmpty {
+                    Text("No matching screenshots")
+                        .foregroundStyle(.secondary)
+                } else {
+                    SearchCarousel(matches: matches)
+                }
             }
         }
         .task {
             do {
                 try await Task.sleep(for: .milliseconds(200))
-                let matches = try await Self.load(query)
+                let result = try await Self.load(query, semanticOnly: semanticOnly)
                 try Task.checkCancellation()
-                state = .loaded(matches)
+                state = result
             } catch {
                 if !Task.isCancelled { state = .failed }
             }
@@ -216,8 +238,13 @@ private struct SearchResults: View {
     }
 
     @concurrent
-    private static func load(_ query: String) async throws -> [AppDatabase.SearchMatch] {
-        try AppDatabase.shared.get().search(query: query)
+    private static func load(_ query: String, semanticOnly: Bool) async throws -> SearchState {
+        let database = try AppDatabase.shared.get()
+        guard semanticOnly else { return .loaded(try database.search(query: query)) }
+        switch try database.semanticSearch(query: query) {
+        case .unavailable: return .unavailable
+        case .matches(let matches, let indexed): return .loaded(matches, indexed: indexed)
+        }
     }
 }
 
