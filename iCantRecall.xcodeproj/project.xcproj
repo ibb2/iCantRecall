@@ -17,8 +17,7 @@
       "version": {
         "up-to-next-minor-version": "0.6.0",
       },
-    },
-    {
+    }, {
       "kind": "remote",
       "repository": "https://github.com/pointfreeco/sqlite-data.git",
       "version": {
@@ -49,13 +48,12 @@
       ],
       "package-product-members": [
         {
-          "package": "sqlite-vec-data",
-          "product-name": "SQLiteVecData",
-          "build-phase": { "build-phase": "frameworks" },
-        },
-        {
           "package": "sqlite-data",
           "product-name": "SQLiteData",
+          "build-phase": { "build-phase": "frameworks" },
+        }, {
+          "package": "sqlite-vec-data",
+          "product-name": "SQLiteVecData",
           "build-phase": { "build-phase": "frameworks" },
         },
       ],

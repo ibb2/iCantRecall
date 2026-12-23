@@ -16,8 +16,68 @@
             endingColumnNumber = "9223372036854775807"
             startingLineNumber = "187"
             endingLineNumber = "187"
-            landmarkName = "search(query:)"
+            landmarkName = "allScreenshots(since:)"
             landmarkType = "7">
+         </BreakpointContent>
+      </BreakpointProxy>
+      <BreakpointProxy
+         BreakpointExtensionID = "Xcode.Breakpoint.FileBreakpoint">
+         <BreakpointContent
+            uuid = "79BED36D-0388-47D7-98B6-ED8A5FDE1433"
+            shouldBeEnabled = "Yes"
+            ignoreCount = "0"
+            continueAfterRunningActions = "No"
+            filePath = "iCantRecall/iCantRecallApp.swift"
+            startingColumnNumber = "9223372036854775807"
+            endingColumnNumber = "9223372036854775807"
+            startingLineNumber = "27"
+            endingLineNumber = "27"
+            landmarkName = "body"
+            landmarkType = "24">
+            <Locations>
+               <Location
+                  uuid = "79BED36D-0388-47D7-98B6-ED8A5FDE1433 - 765ae570f6b987ef"
+                  shouldBeEnabled = "Yes"
+                  ignoreCount = "0"
+                  continueAfterRunningActions = "No"
+                  symbolName = "(1) suspend resume partial function for closure #2 () async -&gt; () in closure #1 () -&gt; &lt;&lt;opaque return type of SwiftUI.View.task(name: Swift.Optional&lt;Swift.String&gt;, priority: Swift.TaskPriority, file: Swift.String, line: Swift.Int, _: __owned @isolated(any) () async -&gt; ()) -&gt; some&gt;&gt;.0 in iCantRecall.iCantRecallApp.body.getter : some"
+                  moduleName = "iCantRecall.debug.dylib"
+                  usesParentBreakpointCondition = "Yes"
+                  urlString = "file:///Users/ibrahim/Developer/Code/iCantRecall/iCantRecall/iCantRecallApp.swift"
+                  startingColumnNumber = "9223372036854775807"
+                  endingColumnNumber = "9223372036854775807"
+                  startingLineNumber = "27"
+                  endingLineNumber = "27">
+               </Location>
+               <Location
+                  uuid = "79BED36D-0388-47D7-98B6-ED8A5FDE1433 - 8e694de8c76283ed"
+                  shouldBeEnabled = "Yes"
+                  ignoreCount = "0"
+                  continueAfterRunningActions = "No"
+                  symbolName = "(3) suspend resume partial function for closure #2 () async -&gt; () in closure #1 () -&gt; &lt;&lt;opaque return type of SwiftUI.View.task(name: Swift.Optional&lt;Swift.String&gt;, priority: Swift.TaskPriority, file: Swift.String, line: Swift.Int, _: __owned @isolated(any) () async -&gt; ()) -&gt; some&gt;&gt;.0 in iCantRecall.iCantRecallApp.body.getter : some"
+                  moduleName = "iCantRecall.debug.dylib"
+                  usesParentBreakpointCondition = "Yes"
+                  urlString = "file:///Users/ibrahim/Developer/Code/iCantRecall/iCantRecall/iCantRecallApp.swift"
+                  startingColumnNumber = "9223372036854775807"
+                  endingColumnNumber = "9223372036854775807"
+                  startingLineNumber = "27"
+                  endingLineNumber = "27">
+               </Location>
+               <Location
+                  uuid = "79BED36D-0388-47D7-98B6-ED8A5FDE1433 - 6a0efa142c371dea"
+                  shouldBeEnabled = "Yes"
+                  ignoreCount = "0"
+                  continueAfterRunningActions = "No"
+                  symbolName = "(4) suspend resume partial function for closure #2 () async -&gt; () in closure #1 () -&gt; &lt;&lt;opaque return type of SwiftUI.View.task(name: Swift.Optional&lt;Swift.String&gt;, priority: Swift.TaskPriority, file: Swift.String, line: Swift.Int, _: __owned @isolated(any) () async -&gt; ()) -&gt; some&gt;&gt;.0 in iCantRecall.iCantRecallApp.body.getter : some"
+                  moduleName = "iCantRecall.debug.dylib"
+                  usesParentBreakpointCondition = "Yes"
+                  urlString = "file:///Users/ibrahim/Developer/Code/iCantRecall/iCantRecall/iCantRecallApp.swift"
+                  startingColumnNumber = "9223372036854775807"
+                  endingColumnNumber = "9223372036854775807"
+                  startingLineNumber = "27"
+                  endingLineNumber = "27">
+               </Location>
+            </Locations>
          </BreakpointContent>
       </BreakpointProxy>
    </Breakpoints>
