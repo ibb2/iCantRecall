@@ -36,5 +36,12 @@ struct iCantRecallApp: App {
             Menubar(capture: capture)
         }
         .menuBarExtraStyle(.window)
+        
+        #if os(macOS)
+        Settings {
+            SettingsPage()
+        }
+        #endif
+
     }
 }
