@@ -1,8 +1,12 @@
 import SwiftUI
 
+nonisolated enum SearchMode {
+    case all, semantic, visual
+}
+
 struct HomeSearch {
     var query = ""
-    var semanticOnly = false
+    var mode = SearchMode.all
     // var application: String?
     // var date: String?
     // var contentType: String?
@@ -31,8 +35,8 @@ struct SearchHome: View {
                 searchField
                     .frame(width: min(600, bounds.size.width - 88))
                 if searching {
-                    SearchResults(query: search.searchTerm, semanticOnly: search.semanticOnly)
-                        .id(search.semanticOnly)
+                    SearchResults(query: search.searchTerm, mode: search.mode)
+                        .id(search.mode)
                         .id(search.searchTerm)
                         .frame(maxHeight: .infinity, alignment: .top)
                 }
@@ -81,7 +85,7 @@ struct SearchHome: View {
             .foregroundStyle(.secondary)
             .keyboardShortcut("f")
 
-            TextField("Search your history", text: $search.query)
+            TextField("Search text or describe a screenshot", text: $search.query)
                 .textFieldStyle(.plain)
                 .focused($focused)
                 .background {
@@ -98,11 +102,16 @@ struct SearchHome: View {
                 }
 
             if !search.query.isEmpty {
-                Toggle("Semantic", systemImage: "sparkle.magnifyingglass", isOn: $search.semanticOnly)
-                    .toggleStyle(.button)
-                    .font(.callout)
-                    .controlSize(.small)
-                    .help("Show the closest matches by meaning, including weaker matches")
+                Picker("Search mode", selection: $search.mode) {
+                    Text("All").tag(SearchMode.all)
+                    Text("Semantic").tag(SearchMode.semantic)
+                    Text("Visual").tag(SearchMode.visual)
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .fixedSize()
+                .controlSize(.small)
+                .help("All combines text and images. Semantic searches related text. Visual searches image content.")
                 Button("Clear search", systemImage: "xmark.circle.fill") {
                     search = HomeSearch()
                     focused = true
@@ -186,7 +195,7 @@ struct SearchHome: View {
 
 private struct SearchResults: View {
     let query: String
-    let semanticOnly: Bool
+    let mode: SearchMode
 
     private enum SearchState {
         case loading
@@ -228,7 +237,7 @@ private struct SearchResults: View {
         .task {
             do {
                 try await Task.sleep(for: .milliseconds(200))
-                let result = try await Self.load(query, semanticOnly: semanticOnly)
+                let result = try await Self.load(query, mode: mode)
                 try Task.checkCancellation()
                 state = result
             } catch {
@@ -238,9 +247,13 @@ private struct SearchResults: View {
     }
 
     @concurrent
-    private static func load(_ query: String, semanticOnly: Bool) async throws -> SearchState {
+    private static func load(_ query: String, mode: SearchMode) async throws -> SearchState {
         let database = try AppDatabase.shared.get()
-        guard semanticOnly else { return .loaded(try database.search(query: query)) }
+        switch mode {
+        case .all: return .loaded(try await database.search(query: query))
+        case .visual: return .loaded(try await database.visualSearch(query: query))
+        case .semantic: break
+        }
         switch try database.semanticSearch(query: query) {
         case .unavailable: return .unavailable
         case .matches(let matches, let indexed): return .loaded(matches, indexed: indexed)

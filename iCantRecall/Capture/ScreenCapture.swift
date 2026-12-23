@@ -93,6 +93,14 @@ final class ScreenCapture {
                 let id = try database.saveScreenshot(png: png, hash: hash, capturedAt: capturedAt)
                 lastCapture = capturedAt
                 lastCaptureImage = screenshot
+                Task(priority: .background) {
+                    do {
+                        let vector = try await ImageEmbedding.shared.encode(screenshot)
+                        try await database.saveImageEmbedding(vector, for: id)
+                    } catch {
+                        print("Failed to embed screenshot \(id): \(error)")
+                    }
+                }
                 do {
                     let text = try await ocr.extractText(screenshot: screenshot)
                     try await database.saveTranscript(text, for: id)

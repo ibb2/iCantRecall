@@ -16,6 +16,13 @@ struct iCantRecallApp: App {
             ContentView(capture: capture)
                 .task(priority: .background) {
                     do {
+                        try await AppDatabase.shared.get().backfillImageEmbeddings()
+                    } catch {
+                        if !Task.isCancelled { print("Image indexing failed: \(error)") }
+                    }
+                }
+                .task(priority: .background) {
+                    do {
                         try await AppDatabase.shared.get().backfillEmbeddings()
                     } catch {
                         if !Task.isCancelled { print("Semantic indexing failed: \(error)") }

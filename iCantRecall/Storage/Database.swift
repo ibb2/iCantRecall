@@ -151,6 +151,16 @@ nonisolated struct AppDatabase {
                 END;
                 """)
         }
+        migrator.registerMigration("v7_mobileCLIPS0") { db in
+            try db.execute(sql: """
+                CREATE VIRTUAL TABLE imageVectors USING vec0(
+                    embedding FLOAT[512] distance_metric=cosine
+                );
+                CREATE TRIGGER deleteImageVector AFTER DELETE ON screenshots BEGIN
+                    DELETE FROM imageVectors WHERE rowid = OLD.id;
+                END;
+                """)
+        }
         return migrator
     }
 
@@ -212,10 +222,45 @@ nonisolated struct AppDatabase {
         let exactPhrase: Bool
 
         var id: Int64 { screenshot.id }
-        var isSemantic: Bool { matchedIndices.isEmpty }
+        var isVisual = false
+        var isSemantic: Bool { matchedIndices.isEmpty && !isVisual }
     }
 
-    func search(query: String) throws -> [SearchMatch] {
+    func visualSearch(query: String, minimumSimilarity: Double = -1) async throws -> [SearchMatch] {
+        let vector = try await MobileCLIPQuery.shared.vector(for: query)
+        try Task.checkCancellation()
+        return try await database.read { db in
+            let rows = try #sql("""
+                WITH nearest AS MATERIALIZED (
+                    SELECT rowid, distance FROM imageVectors
+                    WHERE embedding MATCH \(bind: vector) AND k = 20
+                )
+                SELECT s.id, s.filename, s.capturedAt, s.lastSeenAt, s.dHash
+                FROM nearest n JOIN screenshots s ON s.id = n.rowid
+                WHERE n.distance <= \(bind: 1 - minimumSimilarity)
+                ORDER BY n.distance, s.capturedAt DESC, s.id DESC
+                """, as: ScreenshotMetadata.self).fetchAll(db)
+            return rows.map {
+                SearchMatch(screenshot: screenshot(from: $0), foundText: query,
+                            matchedIndices: [], exactPhrase: false, isVisual: true)
+            }
+        }
+    }
+
+    @concurrent
+    func search(query: String) async throws -> [SearchMatch] {
+        let visual: [SearchMatch]
+        do {
+            visual = try await visualSearch(query: query, minimumSimilarity: 0.21)
+        } catch {
+            try Task.checkCancellation()
+            print("Visual search failed: \(error)")
+            visual = []
+        }
+        return try textSearch(query: query, visual: visual)
+    }
+
+    private func textSearch(query: String, visual: [SearchMatch]) throws -> [SearchMatch] {
         try Task.checkCancellation()
         let embedding = TranscriptEmbedding.shared?.query(for: query)
         return try database.read { db in
@@ -232,7 +277,7 @@ nonisolated struct AppDatabase {
             var seen = Set<String>()
             let firstOccurrences = tokens.indices.filter { seen.insert(tokens[$0]).inserted }
             let words = firstOccurrences.map { tokens[$0] }
-            guard !words.isEmpty else { return [] }
+            guard !words.isEmpty else { return visual }
 
             // Count distinct query words across the whole capture.
             func matchingIDs(_ phrase: String) throws -> Set<Int64> {
@@ -276,25 +321,35 @@ nonisolated struct AppDatabase {
                 }
                 return $0.matchedIndices.lexicographicallyPrecedes($1.matchedIndices)
             }
-            guard let embedding else { return results }
             try Task.checkCancellation()
-            do {
-                let related = try semanticMatches(embedding, in: db)
-                // Keep complete matches first. Promote partial matches that also match by meaning.
-                let complete = results.prefix { $0.matchedIndices.count == words.count }
-                let partial = results.dropFirst(complete.count)
-                let completeIDs = Set(complete.map(\.id))
-                let partialByID = Dictionary(uniqueKeysWithValues: partial.map { ($0.id, $0) })
-                let ranked = related.filter { !completeIDs.contains($0.id) }.map {
-                    partialByID[$0.id] ?? SearchMatch(screenshot: screenshot(from: $0), foundText: query,
-                                                      matchedIndices: [], exactPhrase: false)
+            var related: [ScreenshotMetadata] = []
+            if let embedding {
+                do {
+                    related = try semanticMatches(embedding, in: db)
+                } catch {
+                    try Task.checkCancellation()
+                    print("Semantic search failed: \(error)")
                 }
-                let rankedIDs = Set(ranked.map(\.id))
-                return Array(complete) + ranked + partial.filter { !rankedIDs.contains($0.id) }
-            } catch {
-                print("Semantic search failed: \(error)")
             }
-            return results
+            // Preserve complete text hits. Alternate ranks because the two models'
+            // cosine scores are on different scales.
+            let complete = results.prefix { $0.matchedIndices.count == words.count }
+            let partial = results.dropFirst(complete.count)
+            let partialByID = Dictionary(uniqueKeysWithValues: partial.map { ($0.id, $0) })
+            var ranked = Array(complete)
+            var included = Set(complete.map(\.id))
+            for i in 0..<max(visual.count, related.count) {
+                if i < visual.count, included.insert(visual[i].id).inserted {
+                    ranked.append(visual[i])
+                }
+                if i < related.count, included.insert(related[i].id).inserted {
+                    let row = related[i]
+                    ranked.append(partialByID[row.id] ?? SearchMatch(
+                        screenshot: screenshot(from: row), foundText: query, matchedIndices: [], exactPhrase: false
+                    ))
+                }
+            }
+            return ranked + partial.filter { !included.contains($0.id) }
         }
     }
 
@@ -431,6 +486,46 @@ nonisolated struct AppDatabase {
             for (id, text) in batch {
                 before = id
                 if let text { try await indexTranscript(text, for: id, using: model) }
+            }
+        }
+    }
+
+    func saveImageEmbedding(_ vector: Data, for id: Int64) async throws {
+        try await database.write { db in
+            try db.execute(sql: """
+                INSERT INTO imageVectors(rowid, embedding)
+                SELECT id, ? FROM screenshots WHERE id = ?
+                AND NOT EXISTS (SELECT 1 FROM imageVectors WHERE rowid = screenshots.id)
+                """, arguments: [vector, id])
+        }
+    }
+
+    @concurrent
+    func backfillImageEmbeddings() async throws {
+        var before = Int64.max
+        while true {
+            try Task.checkCancellation()
+            let batch = try await database.read { [before] db in
+                try ScreenshotRecord
+                    .where {
+                        $0.id < before &&
+                        #sql("NOT EXISTS (SELECT 1 FROM imageVectors WHERE rowid = screenshots.id)", as: Bool.self)
+                    }
+                    .order { $0.id.desc() }
+                    .limit(32)
+                    .select { ($0.id, $0.filename) }
+                    .fetchAll(db)
+            }
+            guard !batch.isEmpty else { return }
+            for (id, filename) in batch {
+                before = id
+                do {
+                    let vector = try await ImageEmbedding.shared.encode(file: screenshots.appending(path: filename))
+                    try await saveImageEmbedding(vector, for: id)
+                } catch {
+                    try Task.checkCancellation()
+                    print("Image indexing failed for screenshot \(id): \(error)")
+                }
             }
         }
     }
