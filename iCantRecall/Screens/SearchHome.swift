@@ -1,12 +1,7 @@
 import SwiftUI
 
-nonisolated enum SearchMode {
-    case all, semantic, visual
-}
-
 struct HomeSearch {
     var query = ""
-    var mode = SearchMode.all
     // var application: String?
     // var date: String?
     // var contentType: String?
@@ -35,8 +30,7 @@ struct SearchHome: View {
                 searchField
                     .frame(width: min(600, bounds.size.width - 88))
                 if searching {
-                    SearchResults(query: search.searchTerm, mode: search.mode)
-                        .id(search.mode)
+                    SearchResults(query: search.searchTerm)
                         .id(search.searchTerm)
                         .frame(maxHeight: .infinity, alignment: .top)
                 }
@@ -102,16 +96,6 @@ struct SearchHome: View {
                 }
 
             if !search.query.isEmpty {
-                Picker("Search mode", selection: $search.mode) {
-                    Text("All").tag(SearchMode.all)
-                    Text("Semantic").tag(SearchMode.semantic)
-                    Text("Visual").tag(SearchMode.visual)
-                }
-                .labelsHidden()
-                .pickerStyle(.menu)
-                .fixedSize()
-                .controlSize(.small)
-                .help("All combines text and images. Semantic searches related text. Visual searches image content.")
                 Button("Clear search", systemImage: "xmark.circle.fill") {
                     search = HomeSearch()
                     focused = true
@@ -195,7 +179,6 @@ struct SearchHome: View {
 
 private struct SearchResults: View {
     let query: String
-    let mode: SearchMode
 
     var body: some View {
         GeometryReader { bounds in
@@ -208,14 +191,8 @@ private struct SearchResults: View {
             let cardWidth = (width + 12) / CGFloat(columns) - 12
             ScrollView {
                 VStack(spacing: 20) {
-                    if mode != .visual {
-                        SearchRow(query: query, kind: mode == .semantic ? .semantic : .text,
-                                  columns: columns, cardWidth: cardWidth)
-                    }
-                    if mode != .semantic {
-                        SearchRow(query: query, kind: .visual(minimumSimilarity: mode == .all ? 0.21 : -1),
-                                  columns: columns, cardWidth: cardWidth)
-                    }
+                    SearchRow(query: query, kind: .text, columns: columns, cardWidth: cardWidth)
+                    SearchRow(query: query, kind: .visual, columns: columns, cardWidth: cardWidth)
                 }
                 .padding(.horizontal, inset)
                 .padding(.bottom, 20)
@@ -227,12 +204,11 @@ private struct SearchResults: View {
 
 private struct SearchRow: View {
     enum Kind {
-        case text, semantic, visual(minimumSimilarity: Double)
+        case text, visual
 
         var title: String {
             switch self {
             case .text: "Text matches"
-            case .semantic: "Semantic matches"
             case .visual: "Visual matches"
             }
         }
@@ -245,8 +221,7 @@ private struct SearchRow: View {
 
     private enum SearchState {
         case loading
-        case loaded([AppDatabase.SearchMatch], indexed: Int? = nil)
-        case unavailable
+        case loaded([AppDatabase.SearchMatch])
         case failed
     }
 
@@ -259,10 +234,6 @@ private struct SearchRow: View {
                 ProgressView().controlSize(.small)
             case .failed:
                 Text("Couldn’t load these matches.")
-            case .unavailable:
-                Text("The English sentence model couldn’t process this search.")
-            case .loaded(_, .some(0)):
-                Text("No screenshots indexed for semantic search yet.")
             case .loaded:
                 Text("No matching screenshots")
             }
@@ -280,7 +251,7 @@ private struct SearchRow: View {
     }
 
     private var matches: [AppDatabase.SearchMatch] {
-        if case .loaded(let matches, _) = state { return matches }
+        if case .loaded(let matches) = state { return matches }
         return []
     }
 
@@ -289,13 +260,7 @@ private struct SearchRow: View {
         let database = try AppDatabase.shared.get()
         switch kind {
         case .text: return .loaded(try database.textSearch(query: query))
-        case .visual(let minimum):
-            return .loaded(try await database.visualSearch(query: query, minimumSimilarity: minimum))
-        case .semantic: break
-        }
-        switch try database.semanticSearch(query: query) {
-        case .unavailable: return .unavailable
-        case .matches(let matches, let indexed): return .loaded(matches, indexed: indexed)
+        case .visual: return .loaded(try await database.visualSearch(query: query, minimumSimilarity: 0.21))
         }
     }
 }
