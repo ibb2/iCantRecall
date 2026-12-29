@@ -8,16 +8,18 @@
 import SwiftUI
 
 struct SettingsPage: View {
+    @Bindable var capture: ScreenCapture
+
     var body: some View {
         TabView {
             Tab("General", systemImage: "gear") {
-                General()
+                General(excludedIDs: $capture.excludedApplicationIDs)
             }
         }
-        .frame(maxWidth: 350, minHeight: 150)
+        .frame(width: 480, height: 360)
     }
 }
 
 #Preview {
-    SettingsPage()
+    SettingsPage(capture: ScreenCapture(automaticallyCapture: false))
 }

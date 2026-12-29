@@ -14,6 +14,16 @@ import ScreenCaptureKit
 @MainActor
 @Observable
 final class ScreenCapture {
+    private static let exclusionsKey = "excludedApplicationIDs"
+    var excludedApplicationIDs: Set<String> = Set(
+        UserDefaults.standard.stringArray(forKey: ScreenCapture.exclusionsKey) ?? []
+    ) {
+        didSet {
+            guard excludedApplicationIDs != oldValue else { return }
+            UserDefaults.standard.set(excludedApplicationIDs.sorted(), forKey: Self.exclusionsKey)
+        }
+    }
+
     private(set) var isPaused = true
     @ObservationIgnored private var timer: Task<Void, Never>?
     private(set) var lastCapture: Date?
@@ -73,9 +83,16 @@ final class ScreenCapture {
                 return
             }
 
-            let filter = SCContentFilter(display: display, including: availableContent.applications.filter({$0.bundleIdentifier != Bundle.main.bundleIdentifier }), exceptingWindows: [])
+            let exclusions = excludedApplicationIDs
+            let includedApps = availableContent.applications.filter { app in
+                app.bundleIdentifier != Bundle.main.bundleIdentifier &&
+                    !exclusions.contains(app.bundleIdentifier)
+            }
+            let filter = SCContentFilter(display: display, including: includedApps, exceptingWindows: [])
 
             let screenshotManager = try await SCScreenshotManager.captureScreenshot(contentFilter: filter, configuration: configuration)
+            // Discard screenshots taken with an outdated filter.
+            guard exclusions == excludedApplicationIDs else { return }
             if let screenshot = screenshotManager.sdrImage {
                 let capturedAt = Date.now
                 let hash = dHash(image: screenshot)

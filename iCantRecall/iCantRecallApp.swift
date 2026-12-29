@@ -39,7 +39,7 @@ struct iCantRecallApp: App {
         
         #if os(macOS)
         Settings {
-            SettingsPage()
+            SettingsPage(capture: capture)
         }
         #endif
 
