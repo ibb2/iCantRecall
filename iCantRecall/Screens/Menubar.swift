@@ -2,6 +2,7 @@ import SwiftUI
 
 struct Menubar: View {
     let capture: ScreenCapture
+    @Environment(\.openWindow) private var openWindow
     @State private var latestURL: URL?
     @State private var isTranscribing = false
 
@@ -21,6 +22,14 @@ struct Menubar: View {
                 }
             }
             .frame(width: 320, height: 200)
+
+            Button {
+                NSApp.activate()
+                openWindow(id: "main")
+            } label: {
+                Label("Open iCantRecall", systemImage: "macwindow")
+                    .frame(maxWidth: .infinity)
+            }
 
             CaptureWarning(capture: capture)
 

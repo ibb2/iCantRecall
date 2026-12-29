@@ -12,7 +12,7 @@ struct iCantRecallApp: App {
     @State private var capture = ScreenCapture()
 
     var body: some Scene {
-        WindowGroup {
+        Window("iCantRecall", id: "main") {
             ContentView(capture: capture)
                 .task(priority: .background) {
                     do {
