@@ -23,7 +23,23 @@ struct ContentView: View {
                     }
             }
         }
+        .safeAreaInset(edge: .top) {
+            CaptureWarning(capture: capture)
+                .padding(.horizontal)
+        }
         .frame(minWidth: 680, minHeight: 520)
+    }
+}
+
+struct CaptureWarning: View {
+    let capture: ScreenCapture
+
+    var body: some View {
+        if let message = capture.captureError {
+            Label(message, systemImage: "exclamationmark.triangle.fill")
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+        }
     }
 }
 
@@ -44,6 +60,7 @@ struct CaptureControls: View {
         } label: {
             Label("Take a screenshot", systemImage: "camera")
         }
+        .disabled(capture.isSuspended)
         .help("Take a screenshot")
 
         Button {
@@ -52,6 +69,7 @@ struct CaptureControls: View {
             Label(capture.isPaused ? "Resume capture" : "Pause capture",
                   systemImage: capture.isPaused ? "play.fill" : "pause.fill")
         }
+        .disabled(capture.isSuspended)
         .help(capture.isPaused ? "Resume capture" : "Pause capture")
     }
 }

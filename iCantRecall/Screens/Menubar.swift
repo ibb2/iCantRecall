@@ -22,6 +22,8 @@ struct Menubar: View {
             }
             .frame(width: 320, height: 200)
 
+            CaptureWarning(capture: capture)
+
             VStack(spacing: 6) {
                 Button {
                     Task { await capture.snap(requestAccess: true) }
@@ -37,7 +39,38 @@ struct Menubar: View {
                           systemImage: capture.isPaused ? "play.fill" : "pause.fill")
                         .frame(maxWidth: .infinity)
                 }
+
+                Menu {
+                    ForEach([30, 60, 120, 360], id: \.self) { minutes in
+                        Button {
+                            capture.pause(until: Date.now.addingTimeInterval(TimeInterval(minutes * 60)))
+                        } label: {
+                            Text(Duration.seconds(minutes * 60), format: .units(allowed: [.hours, .minutes], width: .wide))
+                        }
+                    }
+                    Button("Until tomorrow") {
+                        if let today = Calendar.current.dateInterval(of: .day, for: .now) {
+                            capture.pause(until: today.end)
+                        }
+                    }
+                } label: {
+                    Label("Pause for…", systemImage: "timer")
+                        .frame(maxWidth: .infinity)
+                }
+                .disabled(capture.isPaused && capture.pausedUntil == nil)
+
+                if let deadline = capture.pausedUntil {
+                    HStack(spacing: 4) {
+                        Text("Resumes in")
+                        Text(timerInterval: min(Date.now, deadline)...deadline, countsDown: true)
+                            .monospacedDigit()
+                            .fixedSize()
+                    }
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                }
             }
+            .disabled(capture.isSuspended)
             .padding(.bottom, 8)
 
             Button {
