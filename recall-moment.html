@@ -1,0 +1,34 @@
+<div id="ibmoment">
+<style>
+#ibmoment{color-scheme:light dark;--paper:light-dark(#fff,#25252b);--ink:light-dark(#232338,#f5f4ff);--soft:light-dark(#e2e5f7,#393947);--blue:light-dark(#2852bb,#adc2ff);background:linear-gradient(155deg,var(--paper),var(--soft));color:var(--ink);font:14px -apple-system,system-ui;border-radius:18px;padding:16px;box-shadow:inset 0 0 0 1px var(--soft)}
+#ibmoment .row{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+#ibmoment button{font:inherit;color:inherit;border:0;background:var(--paper);border-radius:12px;padding:9px 13px;box-shadow:0 1px 4px #0002}
+#ibmoment button:hover{color:var(--blue)}
+#ibmoment button[aria-pressed=true],#ibmoment .go{background:var(--ink);color:var(--paper)}
+#ibmoment article{background:var(--paper);border-radius:12px;box-shadow:0 5px 20px #0001;margin:14px 0;overflow:hidden}
+#ibmoment header{background:var(--soft);text-align:center;padding:9px;font-size:12px}
+#ibmoment section{padding:30px 7%;min-height:145px;overflow-wrap:anywhere}
+#ibmoment h2{font:600 23px -apple-system,system-ui;margin:8px 0}
+#ibmoment mark{background:light-dark(#ffe89e,#765415);color:inherit}
+#ibmoment .track button{flex:auto;border-radius:7px;font-size:13px;min-height:44px}
+#ibmoment small{font-size:12px;color:var(--blue)}
+@media(pointer:coarse){#ibmoment button{min-height:44px}}
+</style>
+<div class="row"><span style="color:#fa615c">●</span><span style="color:#f6bd47">●</span><span style="color:#29bf56">●</span>　iCantRecall</div>
+<div class="row" style="margin-top:20px"><button class="cursor-interaction" id="ibreturn">‹ Match for “vector search”</button><span style="flex:auto"></span><button class="go cursor-interaction" id="ibgo">Reopen page ↗</button></div>
+<article aria-live="polite"><header></header><section></section></article>
+<div class="row" style="justify-content:space-between;margin-bottom:10px"><span>Yesterday</span><small id="ibtime"></small></div>
+<div class="row track"><button class="cursor-interaction">9:12 · Notes</button><button class="cursor-interaction" aria-pressed="true">9:18 · Safari</button><button class="cursor-interaction">9:26 · Xcode</button></div>
+</div>
+<script>
+(()=>{
+const root=document.getElementById('ibmoment'),find=s=>root.querySelector(s),buttons=[...root.querySelectorAll('.track button')];
+const items=[
+['Notes  /  iCantRecall','Project ideas','Search experiments','Compare literal matches with related passages. Try the same query on screenshots from yesterday.','Open Notes','Notes'],
+['Safari  /  github.com','asg017 / sqlite-vec','sqlite-vec','A SQLite extension for <mark>vector search</mark>.','Reopen page ↗','github.com/asg017/sqlite-vec'],
+['Xcode  /  iCantRecall','Storage  /  Database.swift','semanticMatches','<code>ORDER BY r.score, s.capturedAt DESC, s.id DESC</code>','Open Xcode','Xcode']];
+let current=1;
+function select(i){current=i;buttons.forEach((b,j)=>b.setAttribute('aria-pressed',String(j===i)));const [bar,label,title,body,action]=items[i];find('header').textContent=bar;find('section').innerHTML='<small>'+label+'</small><h2>'+title+'</h2>'+body;find('#ibgo').textContent=action;find('#ibtime').textContent=buttons[i].textContent}
+buttons.forEach((b,i)=>b.onclick=()=>select(i));find('#ibreturn').onclick=()=>select(1);find('#ibgo').onclick=()=>{find('header').textContent='Reopen preview';find('section').textContent='Would open '+items[current][5]};select(1)
+})()
+</script>

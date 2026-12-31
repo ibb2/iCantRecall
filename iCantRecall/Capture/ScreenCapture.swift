@@ -162,6 +162,9 @@ final class ScreenCapture: NSObject {
             permissionDenied()
             return
         }
+        
+        let monitor = ApplicationMonitor()
+        monitor.start()
 
         var saving = false
         do {
