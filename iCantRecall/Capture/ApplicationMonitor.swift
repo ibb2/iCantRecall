@@ -7,14 +7,16 @@
 
 import Foundation
 import AppKit
-import ScreenCaptureKit
+import ApplicationServices
 
 struct Application {
     let application: String
     let bundleIdentifier: String
-    let pid: String
+    let pid: pid_t
     let icon: NSImage?
     let windowTitle: String
+    let windowPosition: CGPoint?
+    let windowSize: CGSize?
     let websiteUrl: String?
     let websiteDomain: String?
     let documentPath: String?
@@ -24,57 +26,101 @@ struct Application {
 }
 
 class ApplicationMonitor {
-    // TODO: Add iCantRecall exclusion and filtered apps exclusion.
     // TODO: Handle/Support multiple displays. Right now this assumes 1 display and laptop.
-    
-    
-    private var observer: NSObjectProtocol?
+
     private var activeApplication: Application?
-    
-    func start() {
-        // This detects windows changes else manually checks the active window.
-        observer = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .none) { notification in
-            
-            guard let frontApp = notification.userInfo?[
-                NSWorkspace.applicationUserInfoKey
-            ] as? NSRunningApplication else {  self.active(); return }
-            
-            let currentWindowInfo: SCWindow? = self.windowInfo() ?? nil
-            
-            self.activeApplication = Application(application: frontApp.localizedName!, bundleIdentifier: frontApp.bundleIdentifier!, pid: frontApp.processIdentifier, icon:frontApp.icon, windowTitle: currentWindowInfo?.title, websiteUrl: "", websiteDomain: "", documentPath: "", displayId: 1, capturedAt: Date.now.ISO8601Format(), lastSeenAt: Date.now.ISO8601Format())
-            
-            print(self.activeApplication?.application ?? "Unknown")
-        }
-    }
-    
-    func active() {
-        // This will get the metadata of the current active window through NSWorkspace
-        
-        let workspace = NSWorkspace()
-        guard let runningApps = workspace.frontmostApplication else {return}
-        
-        let foremostApplication = Application(application: runningApps.localizedName!, bundleIdentifier: runningApps.bundleIdentifier!, pid: runningApps.processIdentifier, icon:runningApps.icon, windowTitle: "", websiteUrl: "", websiteDomain: "", documentPath: "", displayId: 1, capturedAt: Date.now.ISO8601Format(), lastSeenAt: Date.now.ISO8601Format())
-        
-        self.activeApplication = foremostApplication
-        
+    private var requestedXcodeAccess = false
 
-    }
-    
-    func windowInfo() async throws -> SCWindow? {
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        guard let application = activeApplication else { return nil }
-
-        return content.windows.first { window in
-            window.owningApplication?.applicationName == application.application && window.isActive
+    func active(excluding excludedIDs: Set<String>) {
+        guard let app = NSWorkspace.shared.frontmostApplication,
+              let identifier = app.bundleIdentifier,
+              identifier != Bundle.main.bundleIdentifier,
+              !excludedIDs.contains(identifier) else {
+            activeApplication = nil
+            return
         }
+        let window = windowInfo(for: app)
+        if let title = window?.title, title != activeApplication?.windowTitle || app.processIdentifier != activeApplication?.pid {
+            print("\(app.localizedName ?? identifier) — \(title)")
+        }
+        let now = Date.now.ISO8601Format()
+
+        activeApplication = Application(
+            application: app.localizedName ?? "Unknown",
+            bundleIdentifier: app.bundleIdentifier ?? "",
+            pid: app.processIdentifier,
+            icon: app.icon,
+            windowTitle: window?.title ?? "",
+            windowPosition: window?.position,
+            windowSize: window?.size,
+            websiteUrl: "",
+            websiteDomain: "",
+            documentPath: window?.document,
+            displayId: 1,
+            capturedAt: now,
+            lastSeenAt: now
+        )
     }
-    
-    func stop() {
-        NSWorkspace.shared.notificationCenter.removeObserver(observer)
-        self.observer = nil
+
+    private struct WindowInfo {
+        let title: String?
+        var position: CGPoint?
+        var size: CGSize?
+        let document: String?
     }
-    
-    deinit {
-        stop()
+
+    private func windowInfo(for application: NSRunningApplication) -> WindowInfo? {
+        let pid = application.processIdentifier
+        var options: [String: Any] = [:]
+        if #available(macOS 27.3, *) {
+            guard let identifier = application.bundleIdentifier else { return nil }
+            options[kAXTrustedCheckOptionTargetBundleIdentifier as String] = identifier
+        }
+        // Prompt once for Xcode. Recheck on each capture because approval is asynchronous.
+        let prompt = application.bundleIdentifier == "com.apple.dt.Xcode" && !requestedXcodeAccess
+        if prompt { requestedXcodeAccess = true }
+        options[kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String] = prompt
+        guard AXIsProcessTrustedWithOptions(options as CFDictionary) else {
+            if prompt {
+                print("Waiting for permission to read Xcode windows in System Settings → Privacy & Security.")
+            }
+            return nil
+        }
+
+        func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+            var value: CFTypeRef?
+            let error = AXUIElementCopyAttributeValue(element, name as CFString, &value)
+            guard error == .success else {
+                if name == kAXFocusedWindowAttribute {
+                    print("Focused window unavailable for PID \(pid), AXError \(error.rawValue)")
+                }
+                return nil
+            }
+            return value
+        }
+
+        let app = AXUIElementCreateApplication(pid)
+        guard let focused = attribute(app, kAXFocusedWindowAttribute),
+              CFGetTypeID(focused) == AXUIElementGetTypeID() else { return nil }
+        let window = focused as! AXUIElement
+        var info = WindowInfo(
+            title: attribute(window, kAXTitleAttribute) as? String,
+            document: attribute(window, kAXDocumentAttribute) as? String
+        )
+
+        var position = CGPoint.zero
+        if let value = attribute(window, kAXPositionAttribute),
+           CFGetTypeID(value) == AXValueGetTypeID(),
+           AXValueGetValue(value as! AXValue, .cgPoint, &position) {
+            info.position = position
+        }
+
+        var size = CGSize.zero
+        if let value = attribute(window, kAXSizeAttribute),
+           CFGetTypeID(value) == AXValueGetTypeID(),
+           AXValueGetValue(value as! AXValue, .cgSize, &size) {
+            info.size = size
+        }
+        return info
     }
 }

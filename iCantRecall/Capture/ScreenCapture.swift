@@ -39,6 +39,7 @@ final class ScreenCapture: NSObject {
     @ObservationIgnored private var timer: Task<Void, Never>?
     private(set) var lastCapture: Date?
     private let ocr = OCRService()
+    private let monitor = ApplicationMonitor()
     private(set) var lastCaptureImage: CGImage?
 
 
@@ -47,6 +48,7 @@ final class ScreenCapture: NSObject {
         guard automaticallyCapture else { return }
         pausedUntil = UserDefaults.standard.object(forKey: Self.pauseKey) as? Date
         let workspace = NSWorkspace.shared.notificationCenter
+        workspace.addObserver(self, selector: #selector(applicationActivated), name: NSWorkspace.didActivateApplicationNotification, object: nil)
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.didWakeNotification,
                      NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
             workspace.addObserver(self, selector: #selector(systemChanged), name: name, object: nil)
@@ -61,6 +63,11 @@ final class ScreenCapture: NSObject {
 
     private static let screenLocked = Notification.Name("com.apple.screenIsLocked")
     private static let screenUnlocked = Notification.Name("com.apple.screenIsUnlocked")
+
+    @objc private func applicationActivated(_ notification: Notification) {
+        guard !isPaused else { return }
+        monitor.active(excluding: excludedApplicationIDs)
+    }
 
     @objc private func systemChanged(_ notification: Notification) {
         switch notification.name {
@@ -162,9 +169,8 @@ final class ScreenCapture: NSObject {
             permissionDenied()
             return
         }
-        
-        let monitor = ApplicationMonitor()
-        monitor.start()
+
+        monitor.active(excluding: excludedApplicationIDs)
 
         var saving = false
         do {
