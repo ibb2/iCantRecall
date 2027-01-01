@@ -161,6 +161,17 @@ nonisolated struct AppDatabase {
                 END;
                 """)
         }
+        migrator.registerMigration("v8_captureContext") { db in
+            try db.alter(table: "screenshots") { table in
+                table.add(column: "appName", .text)
+                table.add(column: "bundleIdentifier", .text).indexed()
+                table.add(column: "windowTitle", .text)
+                table.add(column: "websiteURL", .text)
+                table.add(column: "websiteDomain", .text).indexed()
+                table.add(column: "documentPath", .text)
+                table.add(column: "displayID", .integer)
+            }
+        }
         return migrator
     }
 
