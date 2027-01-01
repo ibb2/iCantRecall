@@ -29,7 +29,13 @@ class ApplicationMonitor {
     // TODO: Handle/Support multiple displays. Right now this assumes 1 display and laptop.
 
     private var activeApplication: Application?
-    private var requestedXcodeAccess = false
+    private var requestedAccess: Set<String> = []
+    private static let browsers: Set<String> = [
+        "com.apple.Safari", "com.apple.SafariTechnologyPreview",
+        "com.google.Chrome", "com.microsoft.edgemac", "com.brave.Browser",
+        "company.thebrowser.Browser", "company.thebrowser.dia",
+        "org.mozilla.firefox", "app.zen-browser.zen", "com.vivaldi.Vivaldi", "com.operasoftware.Opera"
+    ]
 
     func active(excluding excludedIDs: Set<String>) {
         guard let app = NSWorkspace.shared.frontmostApplication,
@@ -53,8 +59,8 @@ class ApplicationMonitor {
             windowTitle: window?.title ?? "",
             windowPosition: window?.position,
             windowSize: window?.size,
-            websiteUrl: "",
-            websiteDomain: "",
+            websiteUrl: window?.website?.absoluteString,
+            websiteDomain: window?.website?.host,
             documentPath: window?.document,
             displayId: 1,
             capturedAt: now,
@@ -67,22 +73,23 @@ class ApplicationMonitor {
         var position: CGPoint?
         var size: CGSize?
         let document: String?
+        var website: URL?
     }
 
     private func windowInfo(for application: NSRunningApplication) -> WindowInfo? {
+        guard let identifier = application.bundleIdentifier else { return nil }
+        let isBrowser = Self.browsers.contains(identifier)
         let pid = application.processIdentifier
         var options: [String: Any] = [:]
         if #available(macOS 27.3, *) {
-            guard let identifier = application.bundleIdentifier else { return nil }
             options[kAXTrustedCheckOptionTargetBundleIdentifier as String] = identifier
         }
-        // Prompt once for Xcode. Recheck on each capture because approval is asynchronous.
-        let prompt = application.bundleIdentifier == "com.apple.dt.Xcode" && !requestedXcodeAccess
-        if prompt { requestedXcodeAccess = true }
+        // Request access once per app and recheck on each capture.
+        let prompt = (isBrowser || identifier == "com.apple.dt.Xcode") && requestedAccess.insert(identifier).inserted
         options[kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String] = prompt
         guard AXIsProcessTrustedWithOptions(options as CFDictionary) else {
             if prompt {
-                print("Waiting for permission to read Xcode windows in System Settings → Privacy & Security.")
+                print("Waiting for permission to read \(application.localizedName ?? identifier) windows in System Settings → Privacy & Security.")
             }
             return nil
         }
@@ -108,6 +115,10 @@ class ApplicationMonitor {
             document: attribute(window, kAXDocumentAttribute) as? String
         )
 
+        if isBrowser {
+            info.website = getBrowserUrl(app: app, document: info.document, attribute: attribute)
+        }
+
         var position = CGPoint.zero
         if let value = attribute(window, kAXPositionAttribute),
            CFGetTypeID(value) == AXValueGetTypeID(),
@@ -122,5 +133,36 @@ class ApplicationMonitor {
             info.size = size
         }
         return info
+    }
+
+    private func getBrowserUrl(
+        app: AXUIElement,
+        document: String?,
+        attribute: (AXUIElement, String) -> CFTypeRef?
+    ) -> URL? {
+        if let document {
+            return webURL(document)
+        }
+
+        // Some browsers expose the page URL only on the focused web area.
+        // Walk up from focus to avoid reading links or inactive tabs.
+        var element = attribute(app, kAXFocusedUIElementAttribute)
+        for _ in 0..<32 {
+            guard let current = element, CFGetTypeID(current) == AXUIElementGetTypeID() else { break }
+            let node = current as! AXUIElement
+            if attribute(node, kAXRoleAttribute) as? String == "AXWebArea" {
+                let value = attribute(node, kAXURLAttribute)
+                return webURL((value as? URL)?.absoluteString ?? (value as? String))
+            }
+            element = attribute(node, kAXParentAttribute)
+        }
+        return nil
+    }
+
+    private func webURL(_ value: String?) -> URL? {
+        guard let value, let url = URL(string: value),
+              let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
+              let host = url.host, !host.isEmpty else { return nil }
+        return url
     }
 }
