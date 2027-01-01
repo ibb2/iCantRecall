@@ -14,8 +14,8 @@
             filePath = "iCantRecall/Storage/Database.swift"
             startingColumnNumber = "9223372036854775807"
             endingColumnNumber = "9223372036854775807"
-            startingLineNumber = "198"
-            endingLineNumber = "198"
+            startingLineNumber = "205"
+            endingLineNumber = "205"
             landmarkName = "importMissingScreenshots()"
             landmarkType = "7">
          </BreakpointContent>

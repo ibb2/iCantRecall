@@ -17,6 +17,13 @@ nonisolated private struct ScreenshotRecord {
     var lastSeenAt: Date
     var dHash: Int64?
     var transcript: String?
+    var appName: String?
+    var bundleIdentifier: String?
+    var windowTitle: String?
+    var websiteUrl: String?
+    var websiteDomain: String?
+    var documentPath: String?
+    var displayID: Int
 }
 
 @Table("screenshotFTS")
@@ -390,14 +397,25 @@ nonisolated struct AppDatabase {
             """, as: ScreenshotMetadata.self).fetchAll(db)
     }
 
-    func latestScreenshot() throws -> (url: URL, hash: Int64?)? {
+    func latestScreenshot(matching application: Application? = nil) throws -> (url: URL, hash: Int64?)? {
         try database.read { db in
             let latest = try ScreenshotRecord
                 .order { ($0.capturedAt.desc(), $0.id.desc()) }
                 .limit(1)
-                .select { ($0.filename, $0.dHash) }
                 .fetchOne(db)
-            return latest.map { (screenshots.appending(path: $0.0), $0.1) }
+            guard let latest else { return nil }
+            let screenshot = (screenshots.appending(path: latest.filename), latest.dHash)
+            guard let application else { return screenshot }
+            guard latest.bundleIdentifier == application.bundleIdentifier,
+                  latest.displayID == application.displayId else { return nil }
+
+            // Prefer the page URL when available, since a browser may also report a document.
+            if latest.websiteUrl != nil || application.websiteUrl != nil {
+                guard latest.websiteUrl == application.websiteUrl else { return nil }
+            } else {
+                guard latest.documentPath == application.documentPath else { return nil }
+            }
+            return screenshot
         }
     }
 
@@ -555,7 +573,7 @@ nonisolated struct AppDatabase {
         return formatter
     }()
 
-    func saveScreenshot(png: Data, hash: Int64?, capturedAt: Date) throws -> Int64 {
+    func saveScreenshot(png: Data, hash: Int64?, capturedAt: Date, activeApplication: Application) throws -> Int64 {
         let stem = "screenshot-\(Self.timestamp.string(from: capturedAt))"
         var url = screenshots.appending(path: "\(stem).png")
         var suffix = 0
@@ -573,7 +591,7 @@ nonisolated struct AppDatabase {
             let id = try database.write { db in
                 try ScreenshotRecord.insert {
                     ScreenshotRecord.Draft(filename: filename, capturedAt: capturedAt,
-                                           lastSeenAt: capturedAt, dHash: hash, transcript: nil)
+                                           lastSeenAt: capturedAt, dHash: hash, transcript: nil, appName: activeApplication.application, bundleIdentifier: activeApplication.bundleIdentifier, windowTitle: activeApplication.windowTitle, websiteUrl: activeApplication.websiteUrl, websiteDomain: activeApplication.websiteDomain, documentPath: activeApplication.documentPath, displayID: activeApplication.displayId)
                 }.execute(db)
                 return db.lastInsertedRowID
             }

@@ -20,7 +20,7 @@ struct Application {
     let websiteUrl: String?
     let websiteDomain: String?
     let documentPath: String?
-    let displayId: Int
+    var displayId: Int
     let capturedAt: String
     let lastSeenAt: String
 }
@@ -30,6 +30,8 @@ class ApplicationMonitor {
 
     private var activeApplication: Application?
     private var requestedAccess: Set<String> = []
+    private var previouslyActiveApplication: Application?
+    
     private static let browsers: Set<String> = [
         "com.apple.Safari", "com.apple.SafariTechnologyPreview",
         "com.google.Chrome", "com.microsoft.edgemac", "com.brave.Browser",
@@ -66,6 +68,23 @@ class ApplicationMonitor {
             capturedAt: now,
             lastSeenAt: now
         )
+    }
+    
+    func update() {
+        if self.activeApplication?.bundleIdentifier != previouslyActiveApplication?.bundleIdentifier || previouslyActiveApplication == nil {
+            previouslyActiveApplication = activeApplication
+        }
+    }
+
+    
+    func getCurrentActiveApplication() -> Application? {
+        guard let activeApp = self.activeApplication else { return nil }
+        return activeApp
+    }
+    
+    func getPreviouslyActiveApplication() -> Application? {
+        guard let previouslyActiveApp = self.previouslyActiveApplication else {return nil}
+        return previouslyActiveApp
     }
 
     private struct WindowInfo {
@@ -165,4 +184,6 @@ class ApplicationMonitor {
               let host = url.host, !host.isEmpty else { return nil }
         return url
     }
+    
+    
 }

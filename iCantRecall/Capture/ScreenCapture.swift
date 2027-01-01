@@ -199,8 +199,10 @@ final class ScreenCapture: NSObject {
                 saving = true
                 let database = try AppDatabase.shared.get()
                 let capturedAt = Date.now
+                guard var currentApplication = monitor.getCurrentActiveApplication() else { return }
+                currentApplication.displayId = Int(display.displayID)
                 let hash = dHash(image: screenshot)
-                if let hash, try isDuplicate(hash: hash, in: database, capturedAt: capturedAt) {
+                if let hash, try isDuplicate(hash: hash, application: currentApplication, in: database, capturedAt: capturedAt) {
                     captureError = nil
                     lastCapture = capturedAt
                     print("Skipped duplicate screenshot")
@@ -212,7 +214,11 @@ final class ScreenCapture: NSObject {
                     return
                 }
 
-                let id = try database.saveScreenshot(png: png, hash: hash, capturedAt: capturedAt)
+                
+                let id = try database.saveScreenshot(png: png, hash: hash, capturedAt: capturedAt, activeApplication: currentApplication)
+                
+                monitor.update() // This sets the current Application as the previous one only after a screenshot is saved.
+                
                 lastCapture = capturedAt
                 captureError = nil
                 lastCaptureImage = screenshot
@@ -248,12 +254,13 @@ final class ScreenCapture: NSObject {
     }
 }
 
-private func isDuplicate(hash: Int64, in database: AppDatabase, capturedAt: Date) throws -> Bool {
-    guard let previous = try database.latestScreenshot(),
+private func isDuplicate(hash: Int64, application: Application, in database: AppDatabase, capturedAt: Date) throws -> Bool {
+    
+    guard let previous = try database.latestScreenshot(matching: application),
           FileManager.default.fileExists(atPath: previous.url.path(percentEncoded: false)) else {
         return false
     }
-
+    
     // Imported screenshots may need their hash calculated once.
     guard let previousHash = previous.hash ?? loadCGImage(from: previous.url).flatMap(dHash) else {
         return false
@@ -264,6 +271,7 @@ private func isDuplicate(hash: Int64, in database: AppDatabase, capturedAt: Date
     if duplicate || previous.hash == nil {
         try database.updateScreenshot(url: previous.url, hash: previousHash, seenAt: duplicate ? capturedAt : nil)
     }
+        
     return duplicate
 }
 
