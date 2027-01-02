@@ -228,13 +228,19 @@ final class ScreenCapture: NSObject {
             let filter = SCContentFilter(display: display, including: includedApps, exceptingWindows: [])
 
             let displayID = Int(display.displayID)
-            guard activation == initialActivation,
-                  let currentApplication = monitor.active(on: displayID, excluding: exclusions) else { return }
+            func isCurrent() -> Bool {
+                generation == cycle && activation == initialActivation &&
+                exclusions == excludedApplicationIDs && !Task.isCancelled
+            }
+            guard isCurrent(),
+                  let currentApplication = await monitor.active(on: displayID, excluding: exclusions),
+                  isCurrent() else { return }
             let screenshotManager = try await SCScreenshotManager.captureScreenshot(contentFilter: filter, configuration: configuration)
             guard generation == cycle, !Task.isCancelled else { return }
             let capturedAt = Date.now
-            guard activation == initialActivation, exclusions == excludedApplicationIDs,
-                  let after = monitor.active(on: displayID, excluding: exclusions),
+            guard isCurrent(),
+                  let after = await monitor.active(on: displayID, excluding: exclusions),
+                  isCurrent(),
                   currentApplication.matches(after) else { return }
             if let screenshot = screenshotManager.sdrImage {
                 saving = true

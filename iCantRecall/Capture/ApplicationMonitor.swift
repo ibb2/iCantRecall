@@ -31,6 +31,7 @@ struct Application {
 }
 
 class ApplicationMonitor {
+    private let queue = DispatchQueue(label: "iCantRecall.windowInspection", qos: .utility)
     private var requestedAccess: Set<String> = []
 
     private static let browsers: Set<String> = [
@@ -40,14 +41,26 @@ class ApplicationMonitor {
         "org.mozilla.firefox", "app.zen-browser.zen", "com.vivaldi.Vivaldi", "com.operasoftware.Opera"
     ]
 
-    func active(on displayID: Int, excluding excludedIDs: Set<String>) -> Application? {
+    func active(on displayID: Int, excluding excludedIDs: Set<String>) async -> Application? {
         guard let app = NSWorkspace.shared.frontmostApplication,
               let identifier = app.bundleIdentifier,
               identifier != Bundle.main.bundleIdentifier,
               !excludedIDs.contains(identifier) else {
             return nil
         }
-        let window = windowInfo(for: app)
+        let pid = app.processIdentifier
+        let isBrowser = Self.browsers.contains(identifier)
+        let prompt = (isBrowser || identifier == "com.apple.dt.Xcode") && requestedAccess.insert(identifier).inserted
+        let window: WindowInfo? = await withCheckedContinuation { continuation in
+            queue.async {
+                continuation.resume(returning: Self.windowInfo(
+                    pid: pid, identifier: identifier, isBrowser: isBrowser, prompt: prompt
+                ))
+            }
+        }
+        guard !Task.isCancelled, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+            return nil
+        }
         return Application(
             application: app.localizedName ?? "Unknown",
             bundleIdentifier: app.bundleIdentifier ?? "",
@@ -74,7 +87,8 @@ class ApplicationMonitor {
         return url.standardizedFileURL.path(percentEncoded: false)
     }
 
-    private struct WindowInfo {
+    // The worker finishes all AX reads before handing off the window for identity comparison only.
+    nonisolated private struct WindowInfo: @unchecked Sendable {
         let element: AXUIElement
         let title: String?
         var position: CGPoint?
@@ -83,34 +97,26 @@ class ApplicationMonitor {
         var website: URL?
     }
 
-    private func windowInfo(for application: NSRunningApplication) -> WindowInfo? {
-        guard let identifier = application.bundleIdentifier else { return nil }
-        let isBrowser = Self.browsers.contains(identifier)
-        let pid = application.processIdentifier
+    nonisolated private static func windowInfo(
+        pid: pid_t, identifier: String, isBrowser: Bool, prompt: Bool
+    ) -> WindowInfo? {
         var options: [String: Any] = [:]
         if #available(macOS 27.3, *) {
             options[kAXTrustedCheckOptionTargetBundleIdentifier as String] = identifier
         }
-        // Request access once per app and recheck on each capture.
-        let prompt = (isBrowser || identifier == "com.apple.dt.Xcode") && requestedAccess.insert(identifier).inserted
         options[kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String] = prompt
-        guard AXIsProcessTrustedWithOptions(options as CFDictionary) else {
-            if prompt {
-                print("Waiting for permission to read \(application.localizedName ?? identifier) windows in System Settings → Privacy & Security.")
-            }
-            return nil
-        }
+        guard AXIsProcessTrustedWithOptions(options as CFDictionary) else { return nil }
 
+        // Limit the entire parent traversal as well as each individual cross-process message.
+        let deadline = ContinuousClock.now + .milliseconds(400)
+        var unavailable = false
         func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+            guard !unavailable, ContinuousClock.now < deadline,
+                  AXUIElementSetMessagingTimeout(element, 0.1) == .success else { return nil }
             var value: CFTypeRef?
             let error = AXUIElementCopyAttributeValue(element, name as CFString, &value)
-            guard error == .success else {
-                if name == kAXFocusedWindowAttribute {
-                    print("Focused window unavailable for PID \(pid), AXError \(error.rawValue)")
-                }
-                return nil
-            }
-            return value
+            if error == .cannotComplete { unavailable = true }
+            return error == .success ? value : nil
         }
 
         let app = AXUIElementCreateApplication(pid)
@@ -143,7 +149,7 @@ class ApplicationMonitor {
         return info
     }
 
-    private func getBrowserUrl(
+    nonisolated private static func getBrowserUrl(
         app: AXUIElement,
         document: String?,
         attribute: (AXUIElement, String) -> CFTypeRef?
@@ -167,12 +173,10 @@ class ApplicationMonitor {
         return nil
     }
 
-    private func webURL(_ value: String?) -> URL? {
+    nonisolated private static func webURL(_ value: String?) -> URL? {
         guard let value, let url = URL(string: value),
               let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
               let host = url.host, !host.isEmpty else { return nil }
         return url
     }
-
-
 }
