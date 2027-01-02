@@ -24,6 +24,9 @@ final class ScreenCapture: NSObject {
     private var sessionInactive = false
     private var generation = 0
     private var activation = 0
+    @ObservationIgnored private var switchTask: Task<Void, Never>?
+    @ObservationIgnored private var capturing = false
+    @ObservationIgnored private var pendingSwitch = false
     private static let exclusionsKey = "excludedApplicationIDs"
     var excludedApplicationIDs: Set<String> = Set(
         UserDefaults.standard.stringArray(forKey: ScreenCapture.exclusionsKey) ?? []
@@ -67,6 +70,21 @@ final class ScreenCapture: NSObject {
 
     @objc private func applicationActivated(_ notification: Notification) {
         activation += 1
+        switchTask?.cancel()
+        pendingSwitch = false
+        guard !isPaused else { return }
+        switchTask = Task { [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(300))
+            } catch { return }
+            guard let self, !Task.isCancelled, !self.isPaused else { return }
+            self.switchTask = nil
+            if self.capturing {
+                self.pendingSwitch = true
+            } else {
+                await self.snap(requestAccess: false)
+            }
+        }
     }
 
     @objc private func systemChanged(_ notification: Notification) {
@@ -84,6 +102,9 @@ final class ScreenCapture: NSObject {
 
     private func restartCycle() {
         generation += 1
+        switchTask?.cancel()
+        switchTask = nil
+        pendingSwitch = false
         timer?.cancel()
         timer = nil
         if let deadline = pausedUntil {
@@ -113,7 +134,7 @@ final class ScreenCapture: NSObject {
                     return
                 }
                 guard let self, !Task.isCancelled else { return }
-                await self.snap(requestAccess: false)
+                if self.switchTask == nil { await self.snap(requestAccess: false) }
                 // Skip missed ticks when processing takes longer than one interval.
                 repeat { deadline += .seconds(5) } while deadline <= clock.now
             }
@@ -121,6 +142,7 @@ final class ScreenCapture: NSObject {
     }
 
     deinit {
+        switchTask?.cancel()
         timer?.cancel()
         DistributedNotificationCenter.default().removeObserver(self)
     }
@@ -163,7 +185,21 @@ final class ScreenCapture: NSObject {
     }
 
     func snap(requestAccess: Bool) async {
-        guard !isSuspended, !Task.isCancelled else { return }
+        guard !capturing, !isSuspended, !Task.isCancelled else { return }
+        capturing = true
+        defer {
+            capturing = false
+            if pendingSwitch {
+                pendingSwitch = false
+                let revision = activation
+                let cycle = generation
+                Task { [weak self] in
+                    guard let self, !self.isPaused, self.generation == cycle,
+                          self.activation == revision else { return }
+                    await self.snap(requestAccess: false)
+                }
+            }
+        }
         let cycle = generation
         guard hasAccess(requestIfNeeded: requestAccess) else {
             permissionDenied()
