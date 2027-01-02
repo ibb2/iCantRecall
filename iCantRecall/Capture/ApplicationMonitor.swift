@@ -58,9 +58,20 @@ class ApplicationMonitor {
             windowSize: window?.size,
             websiteUrl: window?.website?.absoluteString,
             websiteDomain: window?.website?.host,
-            documentPath: window?.document,
+            documentPath: Self.documentPath(window?.document),
             displayId: displayID
         )
+    }
+
+    nonisolated static func documentPath(_ value: String?) -> String? {
+        guard let value, !value.isEmpty else { return nil }
+        if value.hasPrefix("/") {
+            return URL(filePath: value).standardizedFileURL.path(percentEncoded: false)
+        }
+        guard let url = URL(string: value), url.isFileURL,
+              url.host == nil || url.host == "" || url.host?.lowercased() == "localhost",
+              url.path.hasPrefix("/") else { return nil }
+        return url.standardizedFileURL.path(percentEncoded: false)
     }
 
     private struct WindowInfo {
@@ -137,8 +148,8 @@ class ApplicationMonitor {
         document: String?,
         attribute: (AXUIElement, String) -> CFTypeRef?
     ) -> URL? {
-        if let document {
-            return webURL(document)
+        if let url = webURL(document) {
+            return url
         }
 
         // Some browsers expose the page URL only on the focused web area.

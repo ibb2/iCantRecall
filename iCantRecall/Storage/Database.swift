@@ -413,7 +413,7 @@ nonisolated struct AppDatabase {
             if latest.websiteUrl != nil || application.websiteUrl != nil {
                 guard latest.websiteUrl == application.websiteUrl else { return nil }
             } else {
-                guard latest.documentPath == application.documentPath else { return nil }
+                guard ApplicationMonitor.documentPath(latest.documentPath) == application.documentPath else { return nil }
             }
             return screenshot
         }
