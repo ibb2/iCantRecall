@@ -23,6 +23,7 @@ final class ScreenCapture: NSObject {
     private var sleeping = false
     private var sessionInactive = false
     private var generation = 0
+    private var activation = 0
     private static let exclusionsKey = "excludedApplicationIDs"
     var excludedApplicationIDs: Set<String> = Set(
         UserDefaults.standard.stringArray(forKey: ScreenCapture.exclusionsKey) ?? []
@@ -65,8 +66,7 @@ final class ScreenCapture: NSObject {
     private static let screenUnlocked = Notification.Name("com.apple.screenIsUnlocked")
 
     @objc private func applicationActivated(_ notification: Notification) {
-        guard !isPaused else { return }
-        monitor.active(excluding: excludedApplicationIDs)
+        activation += 1
     }
 
     @objc private func systemChanged(_ notification: Notification) {
@@ -170,7 +170,7 @@ final class ScreenCapture: NSObject {
             return
         }
 
-        monitor.active(excluding: excludedApplicationIDs)
+        let initialActivation = activation
 
         var saving = false
         do {
@@ -191,16 +191,18 @@ final class ScreenCapture: NSObject {
             }
             let filter = SCContentFilter(display: display, including: includedApps, exceptingWindows: [])
 
+            let displayID = Int(display.displayID)
+            guard activation == initialActivation,
+                  let currentApplication = monitor.active(on: displayID, excluding: exclusions) else { return }
             let screenshotManager = try await SCScreenshotManager.captureScreenshot(contentFilter: filter, configuration: configuration)
             guard generation == cycle, !Task.isCancelled else { return }
-            // Discard screenshots taken with an outdated filter.
-            guard exclusions == excludedApplicationIDs else { return }
+            let capturedAt = Date.now
+            guard activation == initialActivation, exclusions == excludedApplicationIDs,
+                  let after = monitor.active(on: displayID, excluding: exclusions),
+                  currentApplication.matches(after) else { return }
             if let screenshot = screenshotManager.sdrImage {
                 saving = true
                 let database = try AppDatabase.shared.get()
-                let capturedAt = Date.now
-                guard var currentApplication = monitor.getCurrentActiveApplication() else { return }
-                currentApplication.displayId = Int(display.displayID)
                 let hash = dHash(image: screenshot)
                 if let hash, try isDuplicate(hash: hash, application: currentApplication, in: database, capturedAt: capturedAt) {
                     captureError = nil
@@ -214,11 +216,9 @@ final class ScreenCapture: NSObject {
                     return
                 }
 
-                
+
                 let id = try database.saveScreenshot(png: png, hash: hash, capturedAt: capturedAt, activeApplication: currentApplication)
-                
-                monitor.update() // This sets the current Application as the previous one only after a screenshot is saved.
-                
+
                 lastCapture = capturedAt
                 captureError = nil
                 lastCaptureImage = screenshot
@@ -255,12 +255,12 @@ final class ScreenCapture: NSObject {
 }
 
 private func isDuplicate(hash: Int64, application: Application, in database: AppDatabase, capturedAt: Date) throws -> Bool {
-    
+
     guard let previous = try database.latestScreenshot(matching: application),
           FileManager.default.fileExists(atPath: previous.url.path(percentEncoded: false)) else {
         return false
     }
-    
+
     // Imported screenshots may need their hash calculated once.
     guard let previousHash = previous.hash ?? loadCGImage(from: previous.url).flatMap(dHash) else {
         return false
@@ -271,14 +271,14 @@ private func isDuplicate(hash: Int64, application: Application, in database: App
     if duplicate || previous.hash == nil {
         try database.updateScreenshot(url: previous.url, hash: previousHash, seenAt: duplicate ? capturedAt : nil)
     }
-        
+
     return duplicate
 }
 
 private func dHash(image: CGImage) -> Int64? {
     // dHash algorithm
     // https://www.hackerfactor.com/blog/index.php?/archives/529-Kind-of-Like-That.html
-            
+
     guard let context = CGContext(
         data: nil, // Core Graphics automatically allocates and manages the memory
         width: 9,
@@ -288,27 +288,27 @@ private func dHash(image: CGImage) -> Int64? {
         space: CGColorSpaceCreateDeviceGray(),
         bitmapInfo: CGImageAlphaInfo.none.rawValue
     ) else { return nil }
-    
+
     context.draw(image, in: CGRect(x: 0, y:0, width: 9, height: 8))
-    
+
     guard let pixelData = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
     var dHash: Int64 = 0
-    
+
     // This for loop should get each pixel for each row and compare brightness
     for y in 0..<8 {
         for x in 0..<8 {
             let index = y * context.bytesPerRow + x
-            
+
             let pixel = pixelData[index]
             let rightPixel = pixelData[index + 1]
-            
+
             dHash <<= 1
             if rightPixel > pixel {
                 dHash |= 1
             }
         }
     }
-    
+
     return dHash
 }
 

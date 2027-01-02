@@ -13,25 +13,26 @@ struct Application {
     let application: String
     let bundleIdentifier: String
     let pid: pid_t
-    let icon: NSImage?
+    let window: AXUIElement?
     let windowTitle: String
     let windowPosition: CGPoint?
     let windowSize: CGSize?
     let websiteUrl: String?
     let websiteDomain: String?
     let documentPath: String?
-    var displayId: Int
-    let capturedAt: String
-    let lastSeenAt: String
+    let displayId: Int
+
+    func matches(_ other: Application) -> Bool {
+        pid == other.pid && bundleIdentifier == other.bundleIdentifier &&
+        displayId == other.displayId && window == other.window &&
+        windowTitle == other.windowTitle && websiteUrl == other.websiteUrl &&
+        documentPath == other.documentPath
+    }
 }
 
 class ApplicationMonitor {
-    // TODO: Handle/Support multiple displays. Right now this assumes 1 display and laptop.
-
-    private var activeApplication: Application?
     private var requestedAccess: Set<String> = []
-    private var previouslyActiveApplication: Application?
-    
+
     private static let browsers: Set<String> = [
         "com.apple.Safari", "com.apple.SafariTechnologyPreview",
         "com.google.Chrome", "com.microsoft.edgemac", "com.brave.Browser",
@@ -39,55 +40,31 @@ class ApplicationMonitor {
         "org.mozilla.firefox", "app.zen-browser.zen", "com.vivaldi.Vivaldi", "com.operasoftware.Opera"
     ]
 
-    func active(excluding excludedIDs: Set<String>) {
+    func active(on displayID: Int, excluding excludedIDs: Set<String>) -> Application? {
         guard let app = NSWorkspace.shared.frontmostApplication,
               let identifier = app.bundleIdentifier,
               identifier != Bundle.main.bundleIdentifier,
               !excludedIDs.contains(identifier) else {
-            activeApplication = nil
-            return
+            return nil
         }
         let window = windowInfo(for: app)
-        if let title = window?.title, title != activeApplication?.windowTitle || app.processIdentifier != activeApplication?.pid {
-            print("\(app.localizedName ?? identifier) — \(title)")
-        }
-        let now = Date.now.ISO8601Format()
-
-        activeApplication = Application(
+        return Application(
             application: app.localizedName ?? "Unknown",
             bundleIdentifier: app.bundleIdentifier ?? "",
             pid: app.processIdentifier,
-            icon: app.icon,
+            window: window?.element,
             windowTitle: window?.title ?? "",
             windowPosition: window?.position,
             windowSize: window?.size,
             websiteUrl: window?.website?.absoluteString,
             websiteDomain: window?.website?.host,
             documentPath: window?.document,
-            displayId: 1,
-            capturedAt: now,
-            lastSeenAt: now
+            displayId: displayID
         )
-    }
-    
-    func update() {
-        if self.activeApplication?.bundleIdentifier != previouslyActiveApplication?.bundleIdentifier || previouslyActiveApplication == nil {
-            previouslyActiveApplication = activeApplication
-        }
-    }
-
-    
-    func getCurrentActiveApplication() -> Application? {
-        guard let activeApp = self.activeApplication else { return nil }
-        return activeApp
-    }
-    
-    func getPreviouslyActiveApplication() -> Application? {
-        guard let previouslyActiveApp = self.previouslyActiveApplication else {return nil}
-        return previouslyActiveApp
     }
 
     private struct WindowInfo {
+        let element: AXUIElement
         let title: String?
         var position: CGPoint?
         var size: CGSize?
@@ -130,6 +107,7 @@ class ApplicationMonitor {
               CFGetTypeID(focused) == AXUIElementGetTypeID() else { return nil }
         let window = focused as! AXUIElement
         var info = WindowInfo(
+            element: window,
             title: attribute(window, kAXTitleAttribute) as? String,
             document: attribute(window, kAXDocumentAttribute) as? String
         )
@@ -184,6 +162,6 @@ class ApplicationMonitor {
               let host = url.host, !host.isEmpty else { return nil }
         return url
     }
-    
-    
+
+
 }
